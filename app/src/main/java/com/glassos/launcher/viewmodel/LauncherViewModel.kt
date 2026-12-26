@@ -1,0 +1,568 @@
+package com.glassos.launcher.viewmodel
+
+import android.app.Application
+import android.content.pm.LauncherApps
+import android.graphics.Rect
+import android.view.View
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.glassos.launcher.data.AppCategory
+import com.glassos.launcher.data.AppInfo
+import com.glassos.launcher.data.AppRepository
+import com.glassos.launcher.data.AppShortcutItem
+import com.glassos.launcher.data.BuiltInWidgetType
+import com.glassos.launcher.data.HomeItem
+import com.glassos.launcher.data.HomeWidgetItem
+import com.glassos.launcher.data.IconCache
+import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.LauncherSettings
+import com.glassos.launcher.data.LayoutStore
+import com.glassos.launcher.data.PersistedLayout
+import com.glassos.launcher.data.SpotlightMathEvaluator
+import com.glassos.launcher.data.WidgetSize
+import com.glassos.launcher.system.NotificationBadgeStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@Immutable
+data class ContextMenuTarget(
+    val app: AppInfo,
+    val pageIndex: Int?, // null if in Dock or App Library
+    val folderId: String?,
+    val isInDock: Boolean,
+    val shortcuts: List<AppShortcutItem>
+)
+
+@Immutable
+data class OpenFolderState(
+    val pageIndex: Int,
+    val folderId: String
+)
+
+@Immutable
+data class LauncherUiState(
+    val isLoaded: Boolean = false,
+    val appsByKey: Map<String, AppInfo> = emptyMap(),
+    val allApps: List<AppInfo> = emptyList(),
+    val categorizedApps: List<Pair<AppCategory, List<AppInfo>>> = emptyList(),
+    val layout: PersistedLayout = PersistedLayout(),
+    val badgesByPackage: Map<String, Int> = emptyMap(),
+    val isJiggleMode: Boolean = false,
+    val isSpotlightOpen: Boolean = false,
+    val spotlightQuery: String = "",
+    val openFolder: OpenFolderState? = null,
+    val openCategoryLibrary: AppCategory? = null,
+    val contextMenuTarget: ContextMenuTarget? = null,
+    val isWidgetGalleryOpen: Boolean = false,
+    val isSettingsOpen: Boolean = false,
+    val editingNoteWidgetId: String? = null,
+    val folderPickerAppKey: String? = null
+) {
+    val spotlightMathResult: String?
+        get() = SpotlightMathEvaluator.evaluateOrNull(spotlightQuery)
+
+    val spotlightFilteredApps: List<AppInfo>
+        get() {
+            val q = spotlightQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                val recents = layout.recentLaunchedKeys.mapNotNull { appsByKey[it] }
+                return if (recents.size >= 8) recents.take(8)
+                else (recents + allApps.filter { it !in recents }).take(8)
+            }
+            val startsWith = mutableListOf<AppInfo>()
+            val contains = mutableListOf<AppInfo>()
+            for (app in allApps) {
+                val lbl = app.label.lowercase()
+                when {
+                    lbl.startsWith(q) -> startsWith.add(app)
+                    lbl.contains(q) || app.packageName.lowercase().contains(q) -> contains.add(app)
+                }
+            }
+            return (startsWith + contains).take(24)
+        }
+}
+
+class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+
+    val iconCache = IconCache(application)
+    private val repository = AppRepository(application)
+    private val layoutStore = LayoutStore(application)
+    private var packageCallback: LauncherApps.Callback? = null
+    private var persistJob: Job? = null
+
+    private val _uiState = MutableStateFlow(LauncherUiState())
+    val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
+
+    init {
+        loadAppsAndLayout()
+        observeNotificationBadges()
+        packageCallback = repository.registerPackageCallback { changedPkg ->
+            if (changedPkg != null) iconCache.invalidate(changedPkg)
+            refreshInstalledApps()
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        repository.unregisterPackageCallback(packageCallback)
+    }
+
+    private fun observeNotificationBadges() {
+        viewModelScope.launch {
+            NotificationBadgeStore.counts.collect { counts ->
+                _uiState.update { it.copy(badgesByPackage = counts) }
+            }
+        }
+    }
+
+    private fun loadAppsAndLayout() {
+        viewModelScope.launch {
+            val apps = repository.loadInstalledApps()
+            val layout = layoutStore.loadOrCreateDefault(apps)
+            updateAppState(apps, layout)
+            // Warm icon cache for Dock + Page 0 immediately on background threads
+            val priorityKeys = LinkedHashSet<String>().apply {
+                addAll(layout.dockAppKeys)
+                layout.pages.firstOrNull()?.forEach { item ->
+                    when (item) {
+                        is HomeItem.AppSlot -> add(item.appKey)
+                        is HomeItem.FolderSlot -> addAll(item.appKeys.take(9))
+                    }
+                }
+            }
+            val map = apps.associateBy { it.key }
+            iconCache.preloadBatch(priorityKeys.mapNotNull { map[it] }, maxCount = 40)
+        }
+    }
+
+    private fun refreshInstalledApps() {
+        viewModelScope.launch {
+            val apps = repository.loadInstalledApps()
+            val currentLayout = _uiState.value.layout
+            val reconciled = layoutStore.reconcileWithInstalledApps(currentLayout, apps)
+            updateAppState(apps, reconciled)
+            schedulePersist(reconciled)
+        }
+    }
+
+    private fun updateAppState(apps: List<AppInfo>, layout: PersistedLayout) {
+        val byKey = apps.associateBy { it.key }
+        val categorized = apps
+            .groupBy { it.category }
+            .entries
+            .sortedBy { it.key.order }
+            .map { it.key to it.value }
+
+        _uiState.update {
+            it.copy(
+                isLoaded = true,
+                appsByKey = byKey,
+                allApps = apps,
+                categorizedApps = categorized,
+                layout = layout
+            )
+        }
+    }
+
+    private fun updateLayout(transform: (PersistedLayout) -> PersistedLayout) {
+        val next = transform(_uiState.value.layout)
+        _uiState.update { it.copy(layout = next) }
+        schedulePersist(next)
+    }
+
+    private fun schedulePersist(layout: PersistedLayout) {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            delay(250)
+            layoutStore.save(layout)
+        }
+    }
+
+    // --- App Launch & System Actions ---
+
+    fun launchApp(app: AppInfo, sourceView: View? = null, sourceBounds: Rect? = null) {
+        if (repository.launchApp(app, sourceView, sourceBounds)) {
+            updateLayout { current ->
+                val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
+                current.copy(recentLaunchedKeys = updatedRecents)
+            }
+            // Gently close overlays after launch
+            _uiState.update {
+                it.copy(
+                    isSpotlightOpen = false,
+                    spotlightQuery = "",
+                    contextMenuTarget = null
+                )
+            }
+        }
+    }
+
+    fun launchShortcut(shortcut: AppShortcutItem) {
+        repository.launchShortcut(shortcut)
+        _uiState.update { it.copy(contextMenuTarget = null) }
+    }
+
+    fun openAppInfo(packageName: String) {
+        repository.openAppInfo(packageName)
+        _uiState.update { it.copy(contextMenuTarget = null) }
+    }
+
+    fun uninstallApp(packageName: String) {
+        repository.uninstallApp(packageName)
+        _uiState.update { it.copy(contextMenuTarget = null) }
+    }
+
+    // --- Overlays & Modes ---
+
+    fun setJiggleMode(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                isJiggleMode = enabled,
+                contextMenuTarget = null
+            )
+        }
+    }
+
+    fun openSpotlight() {
+        _uiState.update {
+            it.copy(
+                isSpotlightOpen = true,
+                isJiggleMode = false,
+                contextMenuTarget = null,
+                openFolder = null
+            )
+        }
+    }
+
+    fun closeSpotlight() {
+        _uiState.update { it.copy(isSpotlightOpen = false, spotlightQuery = "") }
+    }
+
+    fun updateSpotlightQuery(query: String) {
+        _uiState.update { it.copy(spotlightQuery = query) }
+    }
+
+    fun recordSpotlightSearch(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        updateLayout { current ->
+            val updated = (listOf(q) + current.recentSearches.filter { !it.equals(q, ignoreCase = true) }).take(6)
+            current.copy(recentSearches = updated)
+        }
+    }
+
+    fun openFolder(pageIndex: Int, folderId: String) {
+        _uiState.update {
+            it.copy(
+                openFolder = OpenFolderState(pageIndex, folderId),
+                contextMenuTarget = null
+            )
+        }
+    }
+
+    fun closeFolder() {
+        _uiState.update { it.copy(openFolder = null) }
+    }
+
+    fun openLibraryCategory(category: AppCategory?) {
+        _uiState.update { it.copy(openCategoryLibrary = category) }
+    }
+
+    fun showContextMenu(app: AppInfo, pageIndex: Int?, folderId: String?, isInDock: Boolean) {
+        val shortcuts = repository.getAppShortcuts(app.packageName)
+        _uiState.update {
+            it.copy(
+                contextMenuTarget = ContextMenuTarget(
+                    app = app,
+                    pageIndex = pageIndex,
+                    folderId = folderId,
+                    isInDock = isInDock,
+                    shortcuts = shortcuts
+                )
+            )
+        }
+    }
+
+    fun dismissContextMenu() {
+        _uiState.update { it.copy(contextMenuTarget = null) }
+    }
+
+    fun setWidgetGalleryOpen(open: Boolean) {
+        _uiState.update { it.copy(isWidgetGalleryOpen = open) }
+    }
+
+    fun setSettingsOpen(open: Boolean) {
+        _uiState.update { it.copy(isSettingsOpen = open) }
+    }
+
+    fun setEditingNoteWidget(widgetId: String?) {
+        _uiState.update { it.copy(editingNoteWidgetId = widgetId) }
+    }
+
+    fun openFolderPickerForApp(appKey: String?) {
+        _uiState.update { it.copy(folderPickerAppKey = appKey, contextMenuTarget = null) }
+    }
+
+    fun handleBackPress(): Boolean {
+        val s = _uiState.value
+        return when {
+            s.editingNoteWidgetId != null -> { setEditingNoteWidget(null); true }
+            s.folderPickerAppKey != null -> { openFolderPickerForApp(null); true }
+            s.contextMenuTarget != null -> { dismissContextMenu(); true }
+            s.isWidgetGalleryOpen -> { setWidgetGalleryOpen(false); true }
+            s.isSettingsOpen -> { setSettingsOpen(false); true }
+            s.isSpotlightOpen -> { closeSpotlight(); true }
+            s.openFolder != null -> { closeFolder(); true }
+            s.openCategoryLibrary != null -> { openLibraryCategory(null); true }
+            s.isJiggleMode -> { setJiggleMode(false); true }
+            else -> false
+        }
+    }
+
+    // --- Layout Editing (Move, Reorder, Dock, Folders) ---
+
+    fun swapItemsOnPage(pageIndex: Int, fromIndex: Int, toIndex: Int) {
+        updateLayout { current ->
+            if (pageIndex !in current.pages.indices) return@updateLayout current
+            val page = current.pages[pageIndex].toMutableList()
+            if (fromIndex !in page.indices || toIndex !in page.indices || fromIndex == toIndex) {
+                return@updateLayout current
+            }
+            val item = page.removeAt(fromIndex)
+            page.add(toIndex, item)
+            val newPages = current.pages.toMutableList()
+            newPages[pageIndex] = page
+            current.copy(pages = newPages)
+        }
+    }
+
+    fun moveItemBetweenPages(fromPage: Int, itemId: String, toPage: Int) {
+        updateLayout { current ->
+            if (fromPage !in current.pages.indices || fromPage == toPage) return@updateLayout current
+            val source = current.pages[fromPage].toMutableList()
+            val idx = source.indexOfFirst { it.id == itemId }
+            if (idx < 0) return@updateLayout current
+            val item = source.removeAt(idx)
+
+            val pages = current.pages.map { it.toMutableList() }.toMutableList()
+            pages[fromPage] = source
+            while (pages.size <= toPage) {
+                pages.add(mutableListOf())
+            }
+            pages[toPage].add(item)
+            current.copy(pages = pages.filterIndexed { index, list -> list.isNotEmpty() || index == 0 })
+        }
+    }
+
+    fun toggleDockApp(appKey: String) {
+        updateLayout { current ->
+            if (appKey in current.dockAppKeys) {
+                // Remove from dock -> move onto Page 0
+                val newDock = current.dockAppKeys.filter { it != appKey }
+                val pages = current.pages.map { it.toMutableList() }.toMutableList()
+                if (pages.isEmpty()) pages.add(mutableListOf())
+                pages[0].add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
+                current.copy(dockAppKeys = newDock, pages = pages)
+            } else {
+                // Remove from pages/folders and add to Dock (if full, push last dock app to page 0)
+                val pages = removeAppFromPages(current.pages, appKey).toMutableList()
+                val newDock = current.dockAppKeys.toMutableList()
+                if (newDock.size >= 4) {
+                    val displaced = newDock.removeAt(newDock.lastIndex)
+                    if (pages.isEmpty()) pages.add(mutableListOf())
+                    pages[0] = (pages[0] + HomeItem.AppSlot(UUID.randomUUID().toString(), displaced))
+                }
+                newDock.add(appKey)
+                current.copy(dockAppKeys = newDock, pages = pages)
+            }
+        }
+        dismissContextMenu()
+    }
+
+    fun moveAppToFolder(appKey: String, targetFolderId: String?, newFolderName: String? = null) {
+        updateLayout { current ->
+            val cleanedPages = removeAppFromPages(current.pages, appKey).map { it.toMutableList() }.toMutableList()
+            val cleanedDock = current.dockAppKeys.filter { it != appKey }
+            if (cleanedPages.isEmpty()) cleanedPages.add(mutableListOf())
+
+            if (targetFolderId != null) {
+                for (p in cleanedPages.indices) {
+                    val fIdx = cleanedPages[p].indexOfFirst { it is HomeItem.FolderSlot && it.id == targetFolderId }
+                    if (fIdx >= 0) {
+                        val folder = cleanedPages[p][fIdx] as HomeItem.FolderSlot
+                        if (appKey !in folder.appKeys) {
+                            cleanedPages[p][fIdx] = folder.copy(appKeys = folder.appKeys + appKey)
+                        }
+                        break
+                    }
+                }
+            } else {
+                val folderName = newFolderName?.trim().orEmpty().ifEmpty { "Carpeta" }
+                cleanedPages[0].add(
+                    HomeItem.FolderSlot(
+                        id = UUID.randomUUID().toString(),
+                        name = folderName,
+                        appKeys = listOf(appKey)
+                    )
+                )
+            }
+            current.copy(pages = cleanedPages, dockAppKeys = cleanedDock)
+        }
+        openFolderPickerForApp(null)
+    }
+
+    fun mergeAppsIntoFolder(pageIndex: Int, draggedIndex: Int, targetIndex: Int) {
+        updateLayout { current ->
+            if (pageIndex !in current.pages.indices) return@updateLayout current
+            val page = current.pages[pageIndex].toMutableList()
+            if (draggedIndex !in page.indices || targetIndex !in page.indices || draggedIndex == targetIndex) {
+                return@updateLayout current
+            }
+            val dragged = page[draggedIndex]
+            val target = page[targetIndex]
+            val draggedAppKey = (dragged as? HomeItem.AppSlot)?.appKey ?: return@updateLayout current
+
+            val replacement: HomeItem.FolderSlot = when (target) {
+                is HomeItem.AppSlot -> {
+                    val catName = _uiState.value.appsByKey[target.appKey]?.category?.displayName ?: "Carpeta"
+                    HomeItem.FolderSlot(
+                        id = UUID.randomUUID().toString(),
+                        name = catName,
+                        appKeys = listOf(target.appKey, draggedAppKey)
+                    )
+                }
+                is HomeItem.FolderSlot -> {
+                    if (draggedAppKey in target.appKeys) return@updateLayout current
+                    target.copy(appKeys = target.appKeys + draggedAppKey)
+                }
+            }
+            page[targetIndex] = replacement
+            page.removeAt(draggedIndex)
+            val newPages = current.pages.toMutableList()
+            newPages[pageIndex] = page
+            current.copy(pages = newPages)
+        }
+    }
+
+    fun renameFolder(pageIndex: Int, folderId: String, newName: String) {
+        val clean = newName.trim().ifEmpty { "Carpeta" }
+        updateLayout { current ->
+            if (pageIndex !in current.pages.indices) return@updateLayout current
+            val pages = current.pages.mapIndexed { idx, items ->
+                if (idx != pageIndex) items
+                else items.map { item ->
+                    if (item is HomeItem.FolderSlot && item.id == folderId) item.copy(name = clean) else item
+                }
+            }
+            current.copy(pages = pages)
+        }
+    }
+
+    fun removeAppFromFolder(pageIndex: Int, folderId: String, appKey: String) {
+        updateLayout { current ->
+            if (pageIndex !in current.pages.indices) return@updateLayout current
+            val pages = current.pages.map { it.toMutableList() }.toMutableList()
+            val page = pages[pageIndex]
+            val fIdx = page.indexOfFirst { it is HomeItem.FolderSlot && it.id == folderId }
+            if (fIdx < 0) return@updateLayout current
+            val folder = page[fIdx] as HomeItem.FolderSlot
+            val remaining = folder.appKeys.filter { it != appKey }
+            when {
+                remaining.isEmpty() -> {
+                    page.removeAt(fIdx)
+                    closeFolder()
+                }
+                remaining.size == 1 -> {
+                    page[fIdx] = HomeItem.AppSlot(id = folder.id, appKey = remaining.first())
+                    closeFolder()
+                }
+                else -> {
+                    page[fIdx] = folder.copy(appKeys = remaining)
+                }
+            }
+            page.add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
+            current.copy(pages = pages)
+        }
+        dismissContextMenu()
+    }
+
+    private fun removeAppFromPages(pages: List<List<HomeItem>>, appKey: String): List<List<HomeItem>> {
+        return pages.map { page ->
+            page.mapNotNull { item ->
+                when (item) {
+                    is HomeItem.AppSlot -> if (item.appKey == appKey) null else item
+                    is HomeItem.FolderSlot -> {
+                        val rem = item.appKeys.filter { it != appKey }
+                        when {
+                            rem.isEmpty() -> null
+                            rem.size == 1 -> HomeItem.AppSlot(id = item.id, appKey = rem.first())
+                            else -> item.copy(appKeys = rem)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Widgets ---
+
+    fun addWidget(type: BuiltInWidgetType, size: WidgetSize, pageIndex: Int) {
+        updateLayout { current ->
+            val widget = HomeWidgetItem(
+                id = UUID.randomUUID().toString(),
+                type = type,
+                size = size,
+                pageIndex = pageIndex
+            )
+            current.copy(widgets = current.widgets + widget)
+        }
+        setWidgetGalleryOpen(false)
+    }
+
+    fun removeWidget(widgetId: String) {
+        updateLayout { current ->
+            current.copy(widgets = current.widgets.filter { it.id != widgetId })
+        }
+    }
+
+    fun updateWidgetNote(widgetId: String, text: String) {
+        updateLayout { current ->
+            current.copy(
+                widgets = current.widgets.map { w ->
+                    if (w.id == widgetId) w.copy(noteText = text) else w
+                }
+            )
+        }
+        setEditingNoteWidget(null)
+    }
+
+    // --- Settings ---
+
+    fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
+        updateLayout { current ->
+            current.copy(settings = transform(current.settings))
+        }
+    }
+
+    fun setIconStyle(style: IconStyle) = updateSettings { it.copy(iconStyle = style) }
+
+    fun resetLayoutToDefault() {
+        val defaultLayout = layoutStore.buildInitialPixelIosLayout(_uiState.value.allApps)
+        _uiState.update {
+            it.copy(
+                layout = defaultLayout,
+                isSettingsOpen = false,
+                isJiggleMode = false,
+                openFolder = null
+            )
+        }
+        schedulePersist(defaultLayout)
+    }
+}
