@@ -67,7 +67,7 @@ fun LiquidGlassDockArea(
     isJiggleMode: Boolean,
     onSearchPillClick: () -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
+    onLongPressApp: (AppInfo, Rect?) -> Unit,
     onRemoveFromDock: (AppInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,7 +126,7 @@ fun LiquidGlassDockArea(
                         for (i in 0 until pageCount) {
                             val selected = i == currentPage
                             val dotSize by animateDpAsState(
-                                targetValue = if (selected) 7.dp else 5.5.dp,
+                                targetValue = if (selected) 7.5.dp else 5.5.dp,
                                 animationSpec = IosMotion.snappy(),
                                 label = "dotSize"
                             )
@@ -166,13 +166,13 @@ fun LiquidGlassDockArea(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Floating Liquid Glass Dock Capsule
+        // Floating iOS 26 Liquid Glass Dock Capsule (continuous 35dp radius)
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(34.dp),
-            intensity = (glassIntensity + 0.14f).coerceAtMost(1f),
+                .padding(horizontal = 14.dp),
+            shape = RoundedCornerShape(35.dp),
+            intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
             elevation = 14.dp
         ) {
             Row(
@@ -190,13 +190,13 @@ fun LiquidGlassDockArea(
                         iconStyle = iconStyle,
                         tintColor = tintColor,
                         glassIntensity = glassIntensity,
-                        iconSize = 60.dp,
+                        iconSize = 62.dp,
                         showLabel = false,
                         badgeCount = badge,
                         isJiggleMode = isJiggleMode,
                         enableHaptics = enableHaptics,
                         onClick = { rect -> onLaunchApp(app, rect) },
-                        onLongClick = { onLongPressApp(app) },
+                        onLongClick = { rect -> onLongPressApp(app, rect) },
                         onRemoveInJiggle = if (isJiggleMode) {
                             { onRemoveFromDock(app) }
                         } else null

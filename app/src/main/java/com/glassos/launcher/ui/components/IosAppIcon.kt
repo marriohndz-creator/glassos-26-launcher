@@ -4,11 +4,13 @@ import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -64,17 +69,31 @@ import androidx.compose.ui.unit.sp
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.Ios26IconPack
+import com.glassos.launcher.data.LiveIosIconType
+import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.theme.DefaultSquircleShape
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+val LocalIos26IconPackEnabled = compositionLocalOf { true }
+val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
+
+private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
 @Composable
 fun rememberAppIconBitmap(app: AppInfo, iconCache: IconCache): ImageBitmap? {
-    var bitmap by remember(app.key) { mutableStateOf(iconCache.getCached(app.key)) }
-    LaunchedEffect(app.key) {
+    val useIosPack = LocalIos26IconPackEnabled.current
+    var bitmap by remember(app.key, useIosPack) { mutableStateOf(iconCache.getCached(app, useIosPack)) }
+    LaunchedEffect(app.key, useIosPack) {
         if (bitmap == null) {
-            bitmap = iconCache.loadIcon(app)
+            bitmap = iconCache.loadIcon(app, useIosPack)
         }
     }
     return bitmap
@@ -82,7 +101,8 @@ fun rememberAppIconBitmap(app: AppInfo, iconCache: IconCache): ImageBitmap? {
 
 /**
  * Authentic iOS 26 app icon with Liquid Glass / Classic / Dark / Tinted rendering,
- * spring press physics, red notification badge, and zero-idle-cost Jiggle Mode.
+ * bundled iOS 26 Icon Pack, live dynamic Calendar & Clock tiles, spring press physics,
+ * and zero-idle-cost Jiggle Mode.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -92,21 +112,26 @@ fun IosAppIcon(
     iconStyle: IconStyle,
     tintColor: Color,
     glassIntensity: Float,
-    iconSize: Dp = 60.dp,
+    iconSize: Dp = 62.dp,
     showLabel: Boolean = true,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
     enableHaptics: Boolean = true,
     onClick: (Rect?) -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (Rect?) -> Unit,
     onRemoveInJiggle: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val useIosPack = LocalIos26IconPackEnabled.current
+    val liveType = remember(app.packageName, useIosPack) {
+        if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+    }
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
+        targetValue = if (isPressed) 0.87f else 1f,
         animationSpec = IosMotion.tapBounce(),
         label = "iconPressScale"
     )
@@ -124,7 +149,7 @@ fun IosAppIcon(
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = duration, delayMillis = 0, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse,
-                initialStartOffset = androidx.compose.animation.core.StartOffset(phaseOffset)
+                initialStartOffset = StartOffset(phaseOffset)
             ),
             label = "jiggleAngle"
         )
@@ -133,7 +158,7 @@ fun IosAppIcon(
         0f
     }
 
-    val bitmap = rememberAppIconBitmap(app, iconCache)
+    val bitmap = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
 
     Column(
         modifier = modifier
@@ -155,7 +180,7 @@ fun IosAppIcon(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
-                    onLongClick()
+                    onLongClick(windowRect)
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,6 +197,7 @@ fun IosAppIcon(
                 tintColor = tintColor,
                 glassIntensity = glassIntensity,
                 size = iconSize,
+                liveIconType = liveType,
                 modifier = Modifier.onGloballyPositioned { coords ->
                     val b = coords.boundsInWindow()
                     windowRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
@@ -266,12 +292,12 @@ fun IosIconTile(
     tintColor: Color,
     glassIntensity: Float,
     size: Dp,
+    liveIconType: LiveIosIconType? = null,
     modifier: Modifier = Modifier
 ) {
     val tintFilter = remember(iconStyle, tintColor) {
         when (iconStyle) {
             IconStyle.TINTED -> {
-                // Desaturate icon and blend with user's chosen Liquid Glass tint color
                 val sat = ColorMatrix().apply { setToSaturation(0.15f) }
                 val r = tintColor.red
                 val g = tintColor.green
@@ -299,13 +325,12 @@ fun IosIconTile(
                 ColorFilter.colorMatrix(dim)
             }
             IconStyle.LIQUID_GLASS -> {
-                // Crisp luminous contrast boost inside crystalline glass
                 val glassMatrix = ColorMatrix(
                     floatArrayOf(
                         1.04f, 0f, 0f, 0f, 6f,
                         0f, 1.04f, 0f, 0f, 6f,
                         0f, 0f, 1.04f, 0f, 6f,
-                        0f, 0f, 0f, 0.86f, 0f
+                        0f, 0f, 0f, 0.90f, 0f
                     )
                 )
                 ColorFilter.colorMatrix(glassMatrix)
@@ -315,7 +340,7 @@ fun IosIconTile(
     }
 
     val tileBackground = when (iconStyle) {
-        IconStyle.LIQUID_GLASS -> Color(0xFF1A2030).copy(alpha = 0.22f + glassIntensity * 0.14f)
+        IconStyle.LIQUID_GLASS -> Color(0xFF1A2030).copy(alpha = 0.20f + glassIntensity * 0.14f)
         IconStyle.DARK -> GlassPalette.DarkTileBg
         IconStyle.TINTED -> tintColor.copy(alpha = 0.28f)
         IconStyle.CLASSIC -> Color(0x33FFFFFF)
@@ -324,9 +349,9 @@ fun IosIconTile(
     val borderBrush = remember(iconStyle, tintColor, glassIntensity) {
         when (iconStyle) {
             IconStyle.LIQUID_GLASS -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.72f),
-                0.45f to Color.White.copy(alpha = 0.16f),
-                1.0f to Color.White.copy(alpha = 0.42f)
+                0.0f to Color.White.copy(alpha = 0.78f),
+                0.42f to Color.White.copy(alpha = 0.18f),
+                1.0f to Color.White.copy(alpha = 0.46f)
             )
             IconStyle.TINTED -> Brush.linearGradient(
                 0.0f to tintColor.copy(alpha = 0.85f),
@@ -338,7 +363,7 @@ fun IosIconTile(
                 1.0f to Color.White.copy(alpha = 0.08f)
             )
             IconStyle.CLASSIC -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.30f),
+                0.0f to Color.White.copy(alpha = 0.34f),
                 1.0f to Color.Transparent
             )
         }
@@ -350,8 +375,8 @@ fun IosIconTile(
             .shadow(
                 elevation = if (iconStyle == IconStyle.LIQUID_GLASS) 8.dp else 5.dp,
                 shape = DefaultSquircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.45f)
+                ambientColor = Color.Black.copy(alpha = 0.32f),
+                spotColor = Color.Black.copy(alpha = 0.42f)
             )
             .clip(DefaultSquircleShape)
             .background(tileBackground)
@@ -359,7 +384,7 @@ fun IosIconTile(
                 val gloss = Brush.verticalGradient(
                     0.0f to Color.White.copy(
                         alpha = when (iconStyle) {
-                            IconStyle.LIQUID_GLASS -> 0.32f
+                            IconStyle.LIQUID_GLASS -> 0.34f
                             IconStyle.TINTED -> 0.24f
                             IconStyle.DARK -> 0.10f
                             IconStyle.CLASSIC -> 0.14f
@@ -380,29 +405,154 @@ fun IosIconTile(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
-            val insetPadding = when (iconStyle) {
-                IconStyle.DARK -> size * 0.09f
-                IconStyle.LIQUID_GLASS -> size * 0.05f
-                else -> 0.dp
+        when {
+            liveIconType == LiveIosIconType.CALENDAR -> {
+                LiveCalendarIconTile(iconStyle = iconStyle, tintColor = tintColor, size = size)
             }
-            Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                colorFilter = tintFilter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(insetPadding)
-                    .clip(DefaultSquircleShape)
-            )
-        } else {
+            liveIconType == LiveIosIconType.CLOCK -> {
+                LiveClockIconTile(iconStyle = iconStyle, tintColor = tintColor, size = size)
+            }
+            bitmap != null -> {
+                val insetPadding = when (iconStyle) {
+                    IconStyle.DARK -> size * 0.08f
+                    IconStyle.LIQUID_GLASS -> size * 0.03f
+                    else -> 0.dp
+                }
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = tintFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(insetPadding)
+                        .clip(DefaultSquircleShape)
+                )
+            }
+            else -> {
+                Text(
+                    text = fallbackLetter,
+                    color = Color.White,
+                    fontSize = (size.value * 0.36f).sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveCalendarIconTile(iconStyle: IconStyle, tintColor: Color, size: Dp) {
+    // Only Calendar icon subscribes to LocalSystemSnapshot -> 0 recompositions on other icons!
+    val dt = LocalSystemSnapshot.current.dateTime
+    val weekday = remember(dt.dayOfYear) {
+        dt.format(ShortWeekdayFmt).replace(".", "").uppercase()
+    }
+    val isDarkOrGlass = iconStyle == IconStyle.DARK || iconStyle == IconStyle.TINTED
+    val bg = when (iconStyle) {
+        IconStyle.DARK -> Color(0xFF1C1C1E)
+        IconStyle.TINTED -> Color(0xFF141822)
+        IconStyle.LIQUID_GLASS -> Color(0xE8F7F9FC)
+        IconStyle.CLASSIC -> Color.White
+    }
+    val accent = if (iconStyle == IconStyle.TINTED) tintColor else Color(0xFFFF3B30)
+    val dayColor = if (isDarkOrGlass) Color.White else Color(0xFF111318)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = (size.value * 0.11f).dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
-                text = fallbackLetter,
-                color = Color.White,
-                fontSize = (size.value * 0.36f).sp,
-                fontWeight = FontWeight.SemiBold
+                text = weekday,
+                color = accent,
+                fontSize = (size.value * 0.18f).sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                maxLines = 1
             )
+        }
+        Text(
+            text = dt.dayOfMonth.toString(),
+            color = dayColor,
+            fontSize = (size.value * 0.46f).sp,
+            fontWeight = FontWeight.Light,
+            lineHeight = (size.value * 0.48f).sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun LiveClockIconTile(iconStyle: IconStyle, tintColor: Color, size: Dp) {
+    val dt = LocalSystemSnapshot.current.dateTime
+    val outerBg = if (iconStyle == IconStyle.DARK || iconStyle == IconStyle.TINTED) Color(0xFF14151A) else Color(0xFF1C1C1E)
+    val dialColor = if (iconStyle == IconStyle.DARK || iconStyle == IconStyle.TINTED) Color(0xFF282A32) else Color.White
+    val handColor = if (iconStyle == IconStyle.DARK) Color.White else if (iconStyle == IconStyle.TINTED) tintColor else Color(0xFF111318)
+    val accentHand = if (iconStyle == IconStyle.TINTED) tintColor else Color(0xFFFF9500)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(outerBg),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.82f)) {
+            val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            val radius = this.size.minDimension / 2f
+
+            drawCircle(color = dialColor, radius = radius, center = center)
+
+            for (i in 0 until 12) {
+                val rad = (i * 30.0 - 90.0) * PI / 180.0
+                val isMajor = i % 3 == 0
+                val r1 = radius * if (isMajor) 0.72f else 0.80f
+                val r2 = radius * 0.90f
+                drawLine(
+                    color = handColor.copy(alpha = if (isMajor) 0.90f else 0.45f),
+                    start = Offset(center.x + (r1 * cos(rad)).toFloat(), center.y + (r1 * sin(rad)).toFloat()),
+                    end = Offset(center.x + (r2 * cos(rad)).toFloat(), center.y + (r2 * sin(rad)).toFloat()),
+                    strokeWidth = if (isMajor) 2.2f else 1.2f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Hour hand
+            val hRad = (((dt.hour % 12) + dt.minute / 60.0) * 30.0 - 90.0) * PI / 180.0
+            drawLine(
+                color = handColor,
+                start = center,
+                end = Offset(
+                    center.x + (radius * 0.46f * cos(hRad)).toFloat(),
+                    center.y + (radius * 0.46f * sin(hRad)).toFloat()
+                ),
+                strokeWidth = 3.6f,
+                cap = StrokeCap.Round
+            )
+
+            // Minute hand
+            val mRad = (dt.minute * 6.0 - 90.0) * PI / 180.0
+            drawLine(
+                color = handColor,
+                start = center,
+                end = Offset(
+                    center.x + (radius * 0.68f * cos(mRad)).toFloat(),
+                    center.y + (radius * 0.68f * sin(mRad)).toFloat()
+                ),
+                strokeWidth = 2.6f,
+                cap = StrokeCap.Round
+            )
+
+            // Signature iOS orange center dot
+            drawCircle(color = accentHand, radius = 3.2f, center = center)
         }
     }
 }

@@ -3,6 +3,7 @@ package com.glassos.launcher.data
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
@@ -17,20 +18,45 @@ import kotlinx.coroutines.withContext
 /**
  * Memory-bounded icon bitmap cache so icons render at 120Hz with zero allocations
  * during scrolling, folder opening, or Spotlight filtering.
+ * Supports seamless switching between Android native icons and the iOS 26 Icon Pack.
  */
 class IconCache(private val context: Context) {
 
     private val iconPx: Int = (68 * context.resources.displayMetrics.density).toInt().coerceIn(128, 224)
+    private val cache = object : LruCache<String, ImageBitmap>(260) {}
 
-    // Keep up to 240 pre-rendered app icons in memory (~20MB max on high-DPI Pixel)
-    private val cache = object : LruCache<String, ImageBitmap>(240) {}
+    private fun cacheKey(app: AppInfo, useIosPack: Boolean): String {
+        if (useIosPack) {
+            val resId = Ios26IconPack.drawableResFor(app)
+            if (resId != null) return "ios26:$resId"
+        }
+        return app.key
+    }
 
-    fun getCached(key: String): ImageBitmap? = cache.get(key)
+    fun getCached(app: AppInfo, useIosPack: Boolean = false): ImageBitmap? {
+        return cache.get(cacheKey(app, useIosPack))
+    }
 
-    suspend fun loadIcon(app: AppInfo): ImageBitmap? {
-        cache.get(app.key)?.let { return it }
+    suspend fun loadIcon(app: AppInfo, useIosPack: Boolean = false): ImageBitmap? {
+        val key = cacheKey(app, useIosPack)
+        cache.get(key)?.let { return it }
+
         return withContext(Dispatchers.Default) {
-            cache.get(app.key)?.let { return@withContext it }
+            cache.get(key)?.let { return@withContext it }
+
+            if (useIosPack) {
+                val resId = Ios26IconPack.drawableResFor(app)
+                if (resId != null) {
+                    val decoded = runCatching {
+                        BitmapFactory.decodeResource(context.resources, resId)?.asImageBitmap()
+                    }.getOrNull()
+                    if (decoded != null) {
+                        cache.put(key, decoded)
+                        return@withContext decoded
+                    }
+                }
+            }
+
             val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return@withContext null
             val activities = launcherApps.getActivityList(app.packageName, Process.myUserHandle())
             val activityInfo = activities.firstOrNull { it.componentName.className == app.activityName }
@@ -47,11 +73,12 @@ class IconCache(private val context: Context) {
         }
     }
 
-    suspend fun preloadBatch(apps: List<AppInfo>, maxCount: Int = 48) {
+    suspend fun preloadBatch(apps: List<AppInfo>, useIosPack: Boolean = true, maxCount: Int = 48) {
         withContext(Dispatchers.Default) {
             apps.take(maxCount).forEach { app ->
-                if (cache.get(app.key) == null) {
-                    loadIcon(app)
+                val key = cacheKey(app, useIosPack)
+                if (cache.get(key) == null) {
+                    loadIcon(app, useIosPack)
                 }
             }
         }
@@ -66,16 +93,11 @@ class IconCache(private val context: Context) {
         cache.evictAll()
     }
 
-    /**
-     * Renders Android adaptive icons full-bleed into a square canvas so our iOS 26
-     * continuous squircle clip produces crisp edge-to-edge tiles without circular borders.
-     */
     private fun renderFullBleedSquare(drawable: Drawable, sizePx: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
         if (drawable is AdaptiveIconDrawable) {
-            // Adaptive icons have 108dp full canvas with 72dp inner viewport; inset by 1/6 on each side
             val extra = (sizePx * 0.22f).toInt()
             drawable.background?.let { bg ->
                 bg.setBounds(-extra, -extra, sizePx + extra, sizePx + extra)

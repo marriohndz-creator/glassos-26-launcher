@@ -71,8 +71,10 @@ import androidx.compose.ui.unit.sp
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosIconTile
+import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
 import com.glassos.launcher.ui.components.rememberAppIconBitmap
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
@@ -97,7 +99,7 @@ fun SpotlightOverlay(
     onRecordSearch: (String) -> Unit,
     onDismiss: () -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit
+    onLongPressApp: (AppInfo, Rect?) -> Unit
 ) {
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
@@ -362,7 +364,7 @@ fun SpotlightOverlay(
                                                         keyboard?.hide()
                                                         onLaunchApp(app, rect)
                                                     },
-                                                    onLongClick = { onLongPressApp(app) },
+                                                    onLongClick = { rect -> onLongPressApp(app, rect) },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             } else {
@@ -434,8 +436,10 @@ fun SpotlightOverlay(
                                         letterSpacing = 0.9.sp,
                                         modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp)
                                     )
+                                    val useIosPack = LocalIos26IconPackEnabled.current
                                     filteredApps.take(8).forEachIndexed { idx, app ->
-                                        val bmp = rememberAppIconBitmap(app, iconCache)
+                                        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+                                        val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -453,7 +457,8 @@ fun SpotlightOverlay(
                                                 iconStyle = iconStyle,
                                                 tintColor = tintColor,
                                                 glassIntensity = glassIntensity,
-                                                size = 42.dp
+                                                size = 42.dp,
+                                                liveIconType = liveType
                                             )
                                             Spacer(modifier = Modifier.width(14.dp))
                                             Column(modifier = Modifier.weight(1f)) {

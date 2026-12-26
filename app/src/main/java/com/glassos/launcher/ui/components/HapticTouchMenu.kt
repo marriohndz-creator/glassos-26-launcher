@@ -1,20 +1,11 @@
 package com.glassos.launcher.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,12 +37,13 @@ import androidx.compose.ui.unit.sp
 import com.glassos.launcher.data.AppShortcutItem
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
-import com.glassos.launcher.ui.theme.IosMotion
+import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.viewmodel.ContextMenuTarget
 
 /**
- * Authentic iOS 26 Haptic Touch frosted Liquid Glass context menu overlay.
+ * Authentic iOS 26 Haptic Touch frosted Liquid Glass pop-up menu:
+ * pops directly out of the long-pressed app icon and springs right back into it on close.
  */
 @Composable
 fun HapticTouchMenuOverlay(
@@ -69,115 +61,109 @@ fun HapticTouchMenuOverlay(
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit
 ) {
-    AnimatedVisibility(
-        visible = target != null,
-        enter = fadeIn(IosMotion.snappy()) + scaleIn(initialScale = 0.86f, animationSpec = IosMotion.snappy()),
-        exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.90f, animationSpec = tween(130))
-    ) {
-        if (target != null) {
-            val bitmap = rememberAppIconBitmap(target.app, iconCache)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss
-                    ),
-                contentAlignment = Alignment.Center
+    val useIosPack = LocalIos26IconPackEnabled.current
+
+    IosOriginPopContainer(
+        target = target,
+        sourceBounds = target?.sourceBounds,
+        scrimMaxAlpha = 0.36f,
+        onDismiss = onDismiss
+    ) { activeTarget, _ ->
+        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
+        val bitmap = if (liveType == null) rememberAppIconBitmap(activeTarget.app, iconCache) else null
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 285.dp)
+                .padding(horizontal = 24.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            IosIconTile(
+                bitmap = bitmap,
+                fallbackLetter = activeTarget.app.label.firstOrNull()?.uppercase() ?: "?",
+                iconStyle = iconStyle,
+                tintColor = tintColor,
+                glassIntensity = glassIntensity,
+                size = 76.dp,
+                liveIconType = liveType
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = activeTarget.app.label,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            LiquidGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                intensity = (glassIntensity + 0.25f).coerceAtMost(1f),
+                darkBackdrop = true,
+                elevation = 22.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 285.dp)
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Hero popped icon preview
-                    IosIconTile(
-                        bitmap = bitmap,
-                        fallbackLetter = target.app.label.firstOrNull()?.uppercase() ?: "?",
-                        iconStyle = iconStyle,
-                        tintColor = tintColor,
-                        glassIntensity = glassIntensity,
-                        size = 76.dp
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    activeTarget.shortcuts.forEach { shortcut ->
+                        MenuActionRow(
+                            label = shortcut.label,
+                            icon = Icons.Rounded.Bolt,
+                            onClick = { onShortcutClick(shortcut) }
+                        )
+                        MenuDivider()
+                    }
+
+                    MenuActionRow(
+                        label = "Editar pantalla de inicio",
+                        icon = Icons.Rounded.Edit,
+                        onClick = onEditHomeScreen
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = target.app.label,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    MenuDivider()
+
+                    MenuActionRow(
+                        label = if (activeTarget.isInDock) "Quitar del Dock" else "Fijar en el Dock",
+                        icon = Icons.Rounded.Dock,
+                        onClick = onToggleDock
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    MenuDivider()
 
-                    // Liquid Glass menu panel
-                    LiquidGlassSurface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        intensity = (glassIntensity + 0.25f).coerceAtMost(1f),
-                        darkBackdrop = true,
-                        elevation = 22.dp
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Dynamic Android App Shortcuts
-                            target.shortcuts.forEach { shortcut ->
-                                MenuActionRow(
-                                    label = shortcut.label,
-                                    icon = Icons.Rounded.Bolt,
-                                    onClick = { onShortcutClick(shortcut) }
-                                )
-                                MenuDivider()
-                            }
+                    if (onRemoveFromFolder != null) {
+                        MenuActionRow(
+                            label = "Sacar de la carpeta",
+                            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                            onClick = onRemoveFromFolder
+                        )
+                        MenuDivider()
+                    } else {
+                        MenuActionRow(
+                            label = "Mover a carpeta…",
+                            icon = Icons.Rounded.CreateNewFolder,
+                            onClick = onMoveToFolder
+                        )
+                        MenuDivider()
+                    }
 
-                            MenuActionRow(
-                                label = "Editar pantalla de inicio",
-                                icon = Icons.Rounded.Edit,
-                                onClick = onEditHomeScreen
-                            )
-                            MenuDivider()
+                    MenuActionRow(
+                        label = "Información de la app",
+                        icon = Icons.Rounded.Info,
+                        onClick = onAppInfo
+                    )
 
-                            MenuActionRow(
-                                label = if (target.isInDock) "Quitar del Dock" else "Fijar en el Dock",
-                                icon = Icons.Rounded.Dock,
-                                onClick = onToggleDock
-                            )
-                            MenuDivider()
-
-                            if (onRemoveFromFolder != null) {
-                                MenuActionRow(
-                                    label = "Sacar de la carpeta",
-                                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                                    onClick = onRemoveFromFolder
-                                )
-                                MenuDivider()
-                            } else {
-                                MenuActionRow(
-                                    label = "Mover a carpeta…",
-                                    icon = Icons.Rounded.CreateNewFolder,
-                                    onClick = onMoveToFolder
-                                )
-                                MenuDivider()
-                            }
-
-                            MenuActionRow(
-                                label = "Información de la app",
-                                icon = Icons.Rounded.Info,
-                                onClick = onAppInfo
-                            )
-
-                            if (!target.app.isSystemApp) {
-                                MenuDivider()
-                                MenuActionRow(
-                                    label = "Eliminar app",
-                                    icon = Icons.Rounded.DeleteOutline,
-                                    tint = Color(0xFFFF453A),
-                                    onClick = onUninstall
-                                )
-                            }
-                        }
+                    if (!activeTarget.app.isSystemApp) {
+                        MenuDivider()
+                        MenuActionRow(
+                            label = "Eliminar app",
+                            icon = Icons.Rounded.DeleteOutline,
+                            tint = Color(0xFFFF453A),
+                            onClick = onUninstall
+                        )
                     }
                 }
             }

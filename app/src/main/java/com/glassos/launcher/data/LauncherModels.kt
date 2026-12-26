@@ -100,7 +100,9 @@ data class LauncherSettings(
     val glassIntensity: Float = 0.55f,
     val showSearchPill: Boolean = true,
     val enableBadges: Boolean = true,
-    val enableHaptics: Boolean = true
+    val enableHaptics: Boolean = true,
+    val useIos26IconPack: Boolean = true,
+    val useBuiltInIosWallpaper: Boolean = false
 )
 
 @Serializable

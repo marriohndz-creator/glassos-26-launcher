@@ -63,8 +63,8 @@ fun HomePageGrid(
     settings: LauncherSettings,
     isJiggleMode: Boolean,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
-    onOpenFolder: (String) -> Unit,
+    onLongPressApp: (AppInfo, Rect?) -> Unit,
+    onOpenFolder: (String, Rect?) -> Unit,
     onLongPressEmpty: () -> Unit,
     onTapEmptyInJiggle: () -> Unit,
     onSwapItems: (fromIdx: Int, toIdx: Int) -> Unit,
@@ -79,9 +79,9 @@ fun HomePageGrid(
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val columns = settings.columns.coerceIn(4, 5)
     val iconSize = when {
-        settings.largeIcons -> 64.dp
-        columns == 5 -> 52.dp
-        else -> 58.dp
+        settings.largeIcons -> 66.dp
+        columns == 5 -> 54.dp
+        else -> 62.dp
     }
     val showLabels = settings.showLabels && !settings.largeIcons
 
@@ -268,7 +268,7 @@ fun HomePageGrid(
                                                 onClick = { rect ->
                                                     if (!isJiggleMode) onLaunchApp(app, rect)
                                                 },
-                                                onLongClick = { onLongPressApp(app) },
+                                                onLongClick = { rect -> onLongPressApp(app, rect) },
                                                 onRemoveInJiggle = if (isJiggleMode) {
                                                     { onRemoveAppInJiggle(app) }
                                                 } else null
@@ -295,7 +295,7 @@ fun HomePageGrid(
                                             badgeCount = totalBadge,
                                             isJiggleMode = isJiggleMode,
                                             enableHaptics = settings.enableHaptics,
-                                            onClick = { onOpenFolder(item.id) },
+                                            onClick = { rect -> onOpenFolder(item.id, rect) },
                                             onLongClick = onLongPressEmpty
                                         )
                                     }

@@ -37,13 +37,21 @@ data class ContextMenuTarget(
     val pageIndex: Int?, // null if in Dock or App Library
     val folderId: String?,
     val isInDock: Boolean,
-    val shortcuts: List<AppShortcutItem>
+    val shortcuts: List<AppShortcutItem>,
+    val sourceBounds: Rect? = null
 )
 
 @Immutable
 data class OpenFolderState(
     val pageIndex: Int,
-    val folderId: String
+    val folderId: String,
+    val sourceBounds: Rect? = null
+)
+
+@Immutable
+data class OpenCategoryState(
+    val category: AppCategory,
+    val sourceBounds: Rect? = null
 )
 
 @Immutable
@@ -58,7 +66,7 @@ data class LauncherUiState(
     val isSpotlightOpen: Boolean = false,
     val spotlightQuery: String = "",
     val openFolder: OpenFolderState? = null,
-    val openCategoryLibrary: AppCategory? = null,
+    val openCategoryLibrary: OpenCategoryState? = null,
     val contextMenuTarget: ContextMenuTarget? = null,
     val isWidgetGalleryOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
@@ -138,7 +146,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             val map = apps.associateBy { it.key }
-            iconCache.preloadBatch(priorityKeys.mapNotNull { map[it] }, maxCount = 40)
+            iconCache.preloadBatch(
+                apps = priorityKeys.mapNotNull { map[it] },
+                useIosPack = layout.settings.useIos26IconPack,
+                maxCount = 40
+            )
         }
     }
 
@@ -193,7 +205,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
                 current.copy(recentLaunchedKeys = updatedRecents)
             }
-            // Gently close overlays after launch
             _uiState.update {
                 it.copy(
                     isSpotlightOpen = false,
@@ -258,10 +269,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openFolder(pageIndex: Int, folderId: String) {
+    fun openFolder(pageIndex: Int, folderId: String, sourceBounds: Rect? = null) {
         _uiState.update {
             it.copy(
-                openFolder = OpenFolderState(pageIndex, folderId),
+                openFolder = OpenFolderState(pageIndex, folderId, sourceBounds),
                 contextMenuTarget = null
             )
         }
@@ -271,11 +282,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(openFolder = null) }
     }
 
-    fun openLibraryCategory(category: AppCategory?) {
-        _uiState.update { it.copy(openCategoryLibrary = category) }
+    fun openLibraryCategory(category: AppCategory?, sourceBounds: Rect? = null) {
+        _uiState.update {
+            it.copy(
+                openCategoryLibrary = category?.let { c -> OpenCategoryState(c, sourceBounds) }
+            )
+        }
     }
 
-    fun showContextMenu(app: AppInfo, pageIndex: Int?, folderId: String?, isInDock: Boolean) {
+    fun showContextMenu(
+        app: AppInfo,
+        pageIndex: Int?,
+        folderId: String?,
+        isInDock: Boolean,
+        sourceBounds: Rect? = null
+    ) {
         val shortcuts = repository.getAppShortcuts(app.packageName)
         _uiState.update {
             it.copy(
@@ -284,7 +305,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     pageIndex = pageIndex,
                     folderId = folderId,
                     isInDock = isInDock,
-                    shortcuts = shortcuts
+                    shortcuts = shortcuts,
+                    sourceBounds = sourceBounds
                 )
             )
         }

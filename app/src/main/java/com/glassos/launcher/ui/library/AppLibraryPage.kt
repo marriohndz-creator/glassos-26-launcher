@@ -2,14 +2,10 @@ package com.glassos.launcher.ui.library
 
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,7 +30,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -53,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,8 +60,11 @@ import com.glassos.launcher.data.AppCategory
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosIconTile
+import com.glassos.launcher.ui.components.IosOriginPopContainer
+import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
 import com.glassos.launcher.ui.components.rememberAppIconBitmap
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
@@ -87,8 +87,8 @@ fun AppLibraryPage(
     enableBadges: Boolean,
     enableHaptics: Boolean,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
-    onExpandCategory: (AppCategory) -> Unit,
+    onLongPressApp: (AppInfo, Rect?) -> Unit,
+    onExpandCategory: (AppCategory, Rect?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -100,7 +100,6 @@ fun AppLibraryPage(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        // Liquid Glass App Library Search Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -191,7 +190,6 @@ fun AppLibraryPage(
             modifier = Modifier.weight(1f)
         ) { isAlphabetical ->
             if (!isAlphabetical) {
-                // Iconic 2-column iOS Category Pods Grid
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(bottom = 28.dp),
@@ -208,12 +206,11 @@ fun AppLibraryPage(
                             tintColor = tintColor,
                             glassIntensity = glassIntensity,
                             onLaunchApp = onLaunchApp,
-                            onExpandCategory = { onExpandCategory(category) }
+                            onExpandCategory = { rect -> onExpandCategory(category, rect) }
                         )
                     }
                 }
             } else {
-                // Alphabetical A-Z Filterable List with Quick Index Bar
                 AlphabeticalAppList(
                     allApps = allApps,
                     query = searchQuery,
@@ -238,15 +235,21 @@ private fun CategoryPod(
     tintColor: Color,
     glassIntensity: Float,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onExpandCategory: () -> Unit
+    onExpandCategory: (Rect?) -> Unit
 ) {
+    var podBounds by remember { mutableStateOf<Rect?>(null) }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f),
+                .aspectRatio(1f)
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInWindow()
+                    podBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                },
             shape = RoundedCornerShape(30.dp),
             intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
             elevation = 8.dp
@@ -274,7 +277,6 @@ private fun CategoryPod(
                 ) {
                     PodIconSlot(apps.getOrNull(2), iconCache, iconStyle, tintColor, glassIntensity, onLaunchApp, Modifier.weight(1f))
 
-                    // 4th quadrant: single app if total <= 4, otherwise 2x2 mini cluster to expand category!
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -293,7 +295,7 @@ private fun CategoryPod(
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
-                                        onClick = onExpandCategory
+                                        onClick = { onExpandCategory(podBounds) }
                                     )
                                     .padding(2.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -336,12 +338,16 @@ private fun PodIconSlot(
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val useIosPack = LocalIos26IconPackEnabled.current
+    var tileRect by remember { mutableStateOf<Rect?>(null) }
+
     Box(
         modifier = modifier.fillMaxHeight(),
         contentAlignment = Alignment.Center
     ) {
         if (app != null) {
-            val bmp = rememberAppIconBitmap(app, iconCache)
+            val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+            val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
             IosIconTile(
                 bitmap = bmp,
                 fallbackLetter = app.label.firstOrNull()?.uppercase() ?: "?",
@@ -349,11 +355,17 @@ private fun PodIconSlot(
                 tintColor = tintColor,
                 glassIntensity = glassIntensity,
                 size = 56.dp,
-                modifier = Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { onLaunchApp(app, null) }
-                )
+                liveIconType = liveType,
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        tileRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onLaunchApp(app, tileRect) }
+                    )
             )
         }
     }
@@ -367,15 +379,18 @@ private fun MiniClusterIcon(
     tintColor: Color,
     glassIntensity: Float
 ) {
+    val useIosPack = LocalIos26IconPackEnabled.current
     if (app != null) {
-        val bmp = rememberAppIconBitmap(app, iconCache)
+        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+        val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
         IosIconTile(
             bitmap = bmp,
             fallbackLetter = app.label.firstOrNull()?.uppercase() ?: "",
             iconStyle = iconStyle,
             tintColor = tintColor,
             glassIntensity = glassIntensity,
-            size = 24.dp
+            size = 24.dp,
+            liveIconType = liveType
         )
     } else {
         Spacer(modifier = Modifier.size(24.dp))
@@ -391,8 +406,9 @@ private fun AlphabeticalAppList(
     tintColor: Color,
     glassIntensity: Float,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit
+    onLongPressApp: (AppInfo, Rect?) -> Unit
 ) {
+    val useIosPack = LocalIos26IconPackEnabled.current
     val filtered = remember(allApps, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) allApps
@@ -408,7 +424,6 @@ private fun AlphabeticalAppList(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // Compute flat index of each letter section for instant scrub jumping
     val sectionIndices = remember(grouped) {
         val map = mutableMapOf<String, Int>()
         var idx = 0
@@ -444,7 +459,8 @@ private fun AlphabeticalAppList(
                         )
                     }
                     items(apps, key = { it.key }) { app ->
-                        val bmp = rememberAppIconBitmap(app, iconCache)
+                        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+                        val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -458,7 +474,8 @@ private fun AlphabeticalAppList(
                                 iconStyle = iconStyle,
                                 tintColor = tintColor,
                                 glassIntensity = glassIntensity,
-                                size = 40.dp
+                                size = 40.dp,
+                                liveIconType = liveType
                             )
                             Spacer(modifier = Modifier.width(14.dp))
                             Text(
@@ -481,7 +498,6 @@ private fun AlphabeticalAppList(
             }
         }
 
-        // Quick A-Z index bar on right
         if (letters.size > 3) {
             Column(
                 modifier = Modifier
@@ -513,11 +529,13 @@ private fun AlphabeticalAppList(
 }
 
 /**
- * Expanded category overlay when tapping the 2x2 mini-cluster inside an App Library pod.
+ * Origin-morphing expanded category overlay:
+ * pops straight out of the tapped App Library pod and springs right back into it when dismissed.
  */
 @Composable
 fun ExpandedCategoryOverlay(
     category: AppCategory?,
+    sourceBounds: Rect?,
     apps: List<AppInfo>,
     iconCache: IconCache,
     iconStyle: IconStyle,
@@ -528,78 +546,65 @@ fun ExpandedCategoryOverlay(
     enableHaptics: Boolean,
     onDismiss: () -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit
+    onLongPressApp: (AppInfo, Rect?) -> Unit
 ) {
-    AnimatedVisibility(
-        visible = category != null,
-        enter = fadeIn(IosMotion.snappy()) + scaleIn(initialScale = 0.80f, animationSpec = IosMotion.fluid()),
-        exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f, animationSpec = tween(150))
-    ) {
-        if (category != null) {
-            Box(
+    IosOriginPopContainer(
+        target = category,
+        sourceBounds = sourceBounds,
+        scrimMaxAlpha = 0.42f,
+        onDismiss = onDismiss
+    ) { activeCategory, _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = activeCategory.displayName,
+                color = Color.White,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+            LiquidGlassSurface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp, max = 440.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onDismiss
+                        onClick = {}
                     ),
-                contentAlignment = Alignment.Center
+                shape = RoundedCornerShape(36.dp),
+                intensity = (glassIntensity + 0.22f).coerceAtMost(1f),
+                darkBackdrop = true,
+                elevation = 20.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    contentPadding = PaddingValues(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = category.displayName,
-                        color = Color.White,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
-                    LiquidGlassSurface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 240.dp, max = 440.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
-                            ),
-                        shape = RoundedCornerShape(36.dp),
-                        intensity = (glassIntensity + 0.22f).coerceAtMost(1f),
-                        darkBackdrop = true,
-                        elevation = 20.dp
-                    ) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            contentPadding = PaddingValues(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(apps, key = { it.key }) { app ->
-                                val badge = if (enableBadges) badgesByPackage[app.packageName] ?: 0 else 0
-                                IosAppIcon(
-                                    app = app,
-                                    iconCache = iconCache,
-                                    iconStyle = iconStyle,
-                                    tintColor = tintColor,
-                                    glassIntensity = glassIntensity,
-                                    iconSize = 54.dp,
-                                    showLabel = true,
-                                    badgeCount = badge,
-                                    enableHaptics = enableHaptics,
-                                    onClick = { rect ->
-                                        onLaunchApp(app, rect)
-                                        onDismiss()
-                                    },
-                                    onLongClick = { onLongPressApp(app) }
-                                )
-                            }
-                        }
+                    items(apps, key = { it.key }) { app ->
+                        val badge = if (enableBadges) badgesByPackage[app.packageName] ?: 0 else 0
+                        IosAppIcon(
+                            app = app,
+                            iconCache = iconCache,
+                            iconStyle = iconStyle,
+                            tintColor = tintColor,
+                            glassIntensity = glassIntensity,
+                            iconSize = 54.dp,
+                            showLabel = true,
+                            badgeCount = badge,
+                            enableHaptics = enableHaptics,
+                            onClick = { rect ->
+                                onLaunchApp(app, rect)
+                                onDismiss()
+                            },
+                            onLongClick = { rect -> onLongPressApp(app, rect) }
+                        )
                     }
                 }
             }

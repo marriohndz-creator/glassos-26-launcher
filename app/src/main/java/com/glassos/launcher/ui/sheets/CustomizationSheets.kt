@@ -307,6 +307,16 @@ fun CustomizeLauncherOverlay(
 
                     // 4. Switches
                     SettingSwitchRow(
+                        title = "Pack de íconos iOS 26 (Reloj y Calendario vivos)",
+                        checked = settings.useIos26IconPack,
+                        onCheckedChange = { onUpdateSettings { s -> s.copy(useIos26IconPack = it) } }
+                    )
+                    SettingSwitchRow(
+                        title = "Fondo de pantalla iOS 26 integrado",
+                        checked = settings.useBuiltInIosWallpaper,
+                        onCheckedChange = { onUpdateSettings { s -> s.copy(useBuiltInIosWallpaper = it) } }
+                    )
+                    SettingSwitchRow(
                         title = "Mostrar nombres de apps",
                         checked = settings.showLabels,
                         onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }

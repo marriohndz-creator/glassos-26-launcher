@@ -2,7 +2,6 @@ package com.glassos.launcher.ui.components
 
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
@@ -11,10 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +30,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -59,6 +53,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -73,6 +69,7 @@ import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.theme.FolderSquircleShape
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
@@ -88,23 +85,26 @@ fun IosFolderTile(
     iconStyle: IconStyle,
     tintColor: Color,
     glassIntensity: Float,
-    iconSize: Dp = 60.dp,
+    iconSize: Dp = 62.dp,
     showLabel: Boolean = true,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
     enableHaptics: Boolean = true,
-    onClick: () -> Unit,
+    onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val useIosPack = LocalIos26IconPackEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.90f else 1f,
+        targetValue = if (isPressed) 0.89f else 1f,
         animationSpec = IosMotion.tapBounce(),
         label = "folderTileScale"
     )
+
+    var windowRect by remember { mutableStateOf<Rect?>(null) }
 
     val jiggleAngle = if (isJiggleMode) {
         val phase = remember(folder.id) { (abs(folder.id.hashCode()) % 6) * 26 }
@@ -140,7 +140,7 @@ fun IosFolderTile(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
-                    onClick()
+                    onClick(windowRect)
                 },
                 onLongClick = {
                     if (enableHaptics) {
@@ -156,7 +156,12 @@ fun IosFolderTile(
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        windowRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    },
                 shape = FolderSquircleShape,
                 intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
                 elevation = 8.dp
@@ -178,14 +183,16 @@ fun IosFolderTile(
                                 val idx = row * 3 + col
                                 val child = previewApps.getOrNull(idx)
                                 if (child != null) {
-                                    val bmp = rememberAppIconBitmap(child, iconCache)
+                                    val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(child) else null
+                                    val bmp = if (liveType == null) rememberAppIconBitmap(child, iconCache) else null
                                     IosIconTile(
                                         bitmap = bmp,
                                         fallbackLetter = child.label.firstOrNull()?.uppercase() ?: "",
                                         iconStyle = iconStyle,
                                         tintColor = tintColor,
                                         glassIntensity = glassIntensity,
-                                        size = miniSize
+                                        size = miniSize,
+                                        liveIconType = liveType
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.size(miniSize))
@@ -245,12 +252,13 @@ fun IosFolderTile(
 }
 
 /**
- * Full-screen iOS 26 spring-expanded Liquid Glass folder overlay with inline rename.
+ * Full-screen iOS 26 origin-morphing Liquid Glass folder overlay:
+ * springs directly out of the tapped folder icon and flies right back into it on close.
  */
 @Composable
 fun ExpandedFolderOverlay(
     folder: HomeItem.FolderSlot?,
-    pageIndex: Int,
+    sourceBounds: Rect?,
     appsByKey: Map<String, AppInfo>,
     badgesByPackage: Map<String, Int>,
     iconCache: IconCache,
@@ -263,123 +271,109 @@ fun ExpandedFolderOverlay(
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit
+    onLongPressApp: (AppInfo, Rect?) -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    var latestTitle by remember(folder?.id, folder?.name) { mutableStateOf(folder?.name.orEmpty()) }
 
-    AnimatedVisibility(
-        visible = folder != null,
-        enter = fadeIn(animationSpec = IosMotion.snappy()) +
-            scaleIn(initialScale = 0.78f, animationSpec = IosMotion.fluid()),
-        exit = fadeOut(animationSpec = tween(160)) +
-            scaleOut(targetScale = 0.82f, animationSpec = tween(160))
-    ) {
-        if (folder != null) {
-            var titleText by remember(folder.id, folder.name) { mutableStateOf(folder.name) }
-            val childApps = remember(folder.appKeys, appsByKey) {
-                folder.appKeys.mapNotNull { appsByKey[it] }
+    IosOriginPopContainer(
+        target = folder,
+        sourceBounds = sourceBounds,
+        scrimMaxAlpha = 0.38f,
+        onDismiss = {
+            if (folder != null && latestTitle.isNotBlank() && latestTitle != folder.name) {
+                onRename(latestTitle)
             }
+            focusManager.clearFocus()
+            onDismiss()
+        }
+    ) { activeFolder, _ ->
+        val childApps = remember(activeFolder.appKeys, appsByKey) {
+            activeFolder.appKeys.mapNotNull { appsByKey[it] }
+        }
 
-            Box(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            BasicTextField(
+                value = latestTitle,
+                onValueChange = { latestTitle = it.take(24) },
+                singleLine = true,
+                cursorBrush = SolidColor(Color.White),
+                textStyle = TextStyle(
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        offset = Offset(0f, 2f),
+                        blurRadius = 6f
+                    )
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        onRename(latestTitle)
+                        focusManager.clearFocus()
+                    }
+                ),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.36f))
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp)
+            )
+
+            LiquidGlassSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp, max = 380.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {
-                            if (titleText != folder.name) onRename(titleText)
-                            focusManager.clearFocus()
-                            onDismiss()
-                        }
+                        onClick = {}
                     ),
-                contentAlignment = Alignment.Center
+                shape = RoundedCornerShape(38.dp),
+                intensity = (glassIntensity + 0.18f).coerceAtMost(1f),
+                darkBackdrop = true,
+                elevation = 20.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 26.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Editable iOS folder title above the glass panel
-                    BasicTextField(
-                        value = titleText,
-                        onValueChange = { titleText = it.take(24) },
-                        singleLine = true,
-                        cursorBrush = SolidColor(Color.White),
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            shadow = Shadow(
-                                color = Color.Black.copy(alpha = 0.45f),
-                                offset = Offset(0f, 2f),
-                                blurRadius = 6f
-                            )
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                onRename(titleText)
-                                focusManager.clearFocus()
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 18.dp)
-                    )
-
-                    LiquidGlassSurface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 240.dp, max = 380.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {} // absorb clicks inside glass card
-                            ),
-                        shape = RoundedCornerShape(38.dp),
-                        intensity = (glassIntensity + 0.18f).coerceAtMost(1f),
-                        darkBackdrop = true,
-                        elevation = 20.dp
-                    ) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            items(childApps, key = { it.key }) { app ->
-                                val badge = if (enableBadges) badgesByPackage[app.packageName] ?: 0 else 0
-                                IosAppIcon(
-                                    app = app,
-                                    iconCache = iconCache,
-                                    iconStyle = iconStyle,
-                                    tintColor = tintColor,
-                                    glassIntensity = glassIntensity,
-                                    iconSize = 60.dp,
-                                    showLabel = showLabels,
-                                    badgeCount = badge,
-                                    isJiggleMode = false,
-                                    enableHaptics = enableHaptics,
-                                    onClick = { rect -> onLaunchApp(app, rect) },
-                                    onLongClick = { onLongPressApp(app) }
-                                )
-                            }
-                        }
+                    items(childApps, key = { it.key }) { app ->
+                        val badge = if (enableBadges) badgesByPackage[app.packageName] ?: 0 else 0
+                        IosAppIcon(
+                            app = app,
+                            iconCache = iconCache,
+                            iconStyle = iconStyle,
+                            tintColor = tintColor,
+                            glassIntensity = glassIntensity,
+                            iconSize = 60.dp,
+                            showLabel = showLabels,
+                            badgeCount = badge,
+                            isJiggleMode = false,
+                            enableHaptics = enableHaptics,
+                            onClick = { rect -> onLaunchApp(app, rect) },
+                            onLongClick = { rect -> onLongPressApp(app, rect) }
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Toca el título para renombrar • Mantén una app para sacarla",
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Toca el título para renombrar • Mantén una app para sacarla",
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
