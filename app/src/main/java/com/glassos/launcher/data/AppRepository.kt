@@ -58,7 +58,7 @@ class AppRepository(private val context: Context) {
                 sourceView.getLocationOnScreen(loc)
                 val relLeft = (sourceBounds.left - loc[0]).coerceAtLeast(0)
                 val relTop = (sourceBounds.top - loc[1]).coerceAtLeast(0)
-                ActivityOptions.makeClipRevealAnimation(
+                ActivityOptions.makeScaleUpAnimation(
                     sourceView,
                     relLeft,
                     relTop,
@@ -69,10 +69,10 @@ class AppRepository(private val context: Context) {
             sourceView != null -> {
                 ActivityOptions.makeScaleUpAnimation(
                     sourceView,
-                    0,
-                    0,
-                    sourceView.width.coerceAtLeast(1),
-                    sourceView.height.coerceAtLeast(1)
+                    sourceView.width / 2,
+                    sourceView.height / 2,
+                    1,
+                    1
                 ).toBundle()
             }
             else -> null

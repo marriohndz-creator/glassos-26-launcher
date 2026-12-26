@@ -340,30 +340,31 @@ fun IosIconTile(
     }
 
     val tileBackground = when (iconStyle) {
-        IconStyle.LIQUID_GLASS -> Color(0xFF1A2030).copy(alpha = 0.20f + glassIntensity * 0.14f)
+        IconStyle.LIQUID_GLASS -> if (bitmap != null || liveIconType != null) Color.Transparent else Color(0x33FFFFFF)
         IconStyle.DARK -> GlassPalette.DarkTileBg
-        IconStyle.TINTED -> tintColor.copy(alpha = 0.28f)
-        IconStyle.CLASSIC -> Color(0x33FFFFFF)
+        IconStyle.TINTED -> tintColor.copy(alpha = 0.24f)
+        IconStyle.CLASSIC -> if (bitmap != null || liveIconType != null) Color.Transparent else Color(0x33FFFFFF)
     }
 
     val borderBrush = remember(iconStyle, tintColor, glassIntensity) {
         when (iconStyle) {
             IconStyle.LIQUID_GLASS -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.78f),
-                0.42f to Color.White.copy(alpha = 0.18f),
-                1.0f to Color.White.copy(alpha = 0.46f)
+                0.0f to Color.White.copy(alpha = 0.85f),
+                0.38f to Color.White.copy(alpha = 0.16f),
+                0.78f to Color.White.copy(alpha = 0.08f),
+                1.0f to Color.White.copy(alpha = 0.52f)
             )
             IconStyle.TINTED -> Brush.linearGradient(
-                0.0f to tintColor.copy(alpha = 0.85f),
+                0.0f to tintColor.copy(alpha = 0.88f),
                 0.5f to Color.White.copy(alpha = 0.22f),
-                1.0f to tintColor.copy(alpha = 0.55f)
+                1.0f to tintColor.copy(alpha = 0.58f)
             )
             IconStyle.DARK -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.26f),
+                0.0f to Color.White.copy(alpha = 0.28f),
                 1.0f to Color.White.copy(alpha = 0.08f)
             )
             IconStyle.CLASSIC -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.34f),
+                0.0f to Color.White.copy(alpha = 0.30f),
                 1.0f to Color.Transparent
             )
         }
@@ -375,8 +376,8 @@ fun IosIconTile(
             .shadow(
                 elevation = if (iconStyle == IconStyle.LIQUID_GLASS) 8.dp else 5.dp,
                 shape = DefaultSquircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.32f),
-                spotColor = Color.Black.copy(alpha = 0.42f)
+                ambientColor = Color.Black.copy(alpha = 0.30f),
+                spotColor = Color.Black.copy(alpha = 0.40f)
             )
             .clip(DefaultSquircleShape)
             .background(tileBackground)
@@ -384,14 +385,14 @@ fun IosIconTile(
                 val gloss = Brush.verticalGradient(
                     0.0f to Color.White.copy(
                         alpha = when (iconStyle) {
-                            IconStyle.LIQUID_GLASS -> 0.34f
-                            IconStyle.TINTED -> 0.24f
+                            IconStyle.LIQUID_GLASS -> 0.26f
+                            IconStyle.TINTED -> 0.22f
                             IconStyle.DARK -> 0.10f
-                            IconStyle.CLASSIC -> 0.14f
+                            IconStyle.CLASSIC -> 0.10f
                         }
                     ),
-                    0.46f to Color.White.copy(alpha = 0.02f),
-                    1.0f to Color.Black.copy(alpha = 0.08f)
+                    0.42f to Color.White.copy(alpha = 0.01f),
+                    1.0f to Color.Black.copy(alpha = 0.05f)
                 )
                 onDrawWithContent {
                     drawContent()
@@ -399,7 +400,7 @@ fun IosIconTile(
                 }
             }
             .border(
-                width = if (iconStyle == IconStyle.LIQUID_GLASS) 1.15.dp else 0.75.dp,
+                width = if (iconStyle == IconStyle.LIQUID_GLASS) 1.2.dp else 0.75.dp,
                 brush = borderBrush,
                 shape = DefaultSquircleShape
             ),
@@ -413,11 +414,7 @@ fun IosIconTile(
                 LiveClockIconTile(iconStyle = iconStyle, tintColor = tintColor, size = size)
             }
             bitmap != null -> {
-                val insetPadding = when (iconStyle) {
-                    IconStyle.DARK -> size * 0.08f
-                    IconStyle.LIQUID_GLASS -> size * 0.03f
-                    else -> 0.dp
-                }
+                val insetPadding = if (iconStyle == IconStyle.DARK) size * 0.07f else 0.dp
                 Image(
                     bitmap = bitmap,
                     contentDescription = null,

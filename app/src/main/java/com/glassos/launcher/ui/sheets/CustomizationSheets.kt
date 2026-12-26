@@ -75,6 +75,7 @@ import com.glassos.launcher.data.IconStyle
 import com.glassos.launcher.data.LauncherSettings
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.AppUpdater
+import com.glassos.launcher.system.InstallLaunchStatus
 import com.glassos.launcher.system.NotificationBadgeStore
 import com.glassos.launcher.system.UpdateCheckResult
 import com.glassos.launcher.ui.theme.GlassPalette
@@ -150,9 +151,10 @@ fun CustomizeLauncherOverlay(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Liquid Glass • Optimizado para Pixel 120Hz",
-                                color = Color.White.copy(alpha = 0.62f),
-                                fontSize = 12.sp
+                                text = "v${BuildConfig.VERSION_NAME} • Liquid Glass 120Hz",
+                                color = GlassPalette.AccentCyan.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                         Box(
@@ -426,9 +428,18 @@ private fun InAppUpdaterCard(context: Context) {
         if (pending != null && !downloading) {
             ActionPillButton(
                 icon = Icons.Rounded.SystemUpdate,
-                text = "Instalar ${pending.tagName} ahora",
+                text = if (AppUpdater.canRequestPackageInstalls(context)) {
+                    "Instalar ${pending.tagName} ahora"
+                } else {
+                    "1. Permitir e instalar ${pending.tagName}"
+                },
                 accentColor = GlassPalette.BatteryGreen,
                 onClick = {
+                    // If APK was already downloaded and permission is now granted, install immediately!
+                    if (AppUpdater.installCachedApkIfPresent(context)) {
+                        statusText = "Abriendo instalador de ${pending.tagName}…"
+                        return@ActionPillButton
+                    }
                     downloading = true
                     progress = 0f
                     statusText = "Descargando ${pending.tagName}…"
@@ -438,10 +449,13 @@ private fun InAppUpdaterCard(context: Context) {
                             statusText = "Descargando ${pending.tagName} (${(p * 100).toInt()}%)…"
                         }
                         downloading = false
-                        statusText = if (res.isSuccess) {
-                            "Listo: confirma «Actualizar» en tu Pixel"
-                        } else {
-                            "Error al descargar: ${res.exceptionOrNull()?.localizedMessage ?: "reintenta"}"
+                        statusText = when (res.getOrNull()) {
+                            InstallLaunchStatus.INSTALLER_OPENED ->
+                                "Confirma «Actualizar» en el diálogo de Android"
+                            InstallLaunchStatus.NEED_UNKNOWN_SOURCES_PERMISSION ->
+                                "Activa «Permitir desde esta fuente», vuelve y toca el botón otra vez"
+                            null ->
+                                "Error al descargar: ${res.exceptionOrNull()?.localizedMessage ?: "reintenta"}"
                         }
                     }
                 }

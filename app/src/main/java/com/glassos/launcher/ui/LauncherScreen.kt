@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui
 
+import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -13,7 +14,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +49,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,27 +57,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.glassos.launcher.R
+import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.system.rememberSystemSnapshot
+import com.glassos.launcher.ui.components.AppReturnFlybackOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
 import com.glassos.launcher.ui.components.LiquidGlassDockArea
@@ -114,7 +116,6 @@ fun LauncherScreen(
     val totalPages = homePageCount + 1 // Last page = App Library
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
 
-    // Derived states avoid recomposing the whole Home tree on every horizontal scroll frame
     val isAppLibraryPage by remember(homePageCount) {
         derivedStateOf { pagerState.currentPage == homePageCount }
     }
@@ -125,31 +126,36 @@ fun LauncherScreen(
         derivedStateOf { pagerState.currentPage.coerceAtMost(homePageCount - 1) }
     }
 
-    // Tuned 120Hz iOS fling physics: responsive 26% threshold + critically damped silky glide
+    // Ultra-responsive iOS 120Hz horizontal fling physics (low 22% snap threshold + silky spring)
     val iosFlingBehavior = PagerDefaults.flingBehavior(
         state = pagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
-        snapPositionalThreshold = 0.26f,
+        snapPositionalThreshold = 0.22f,
         snapAnimationSpec = spring(
-            dampingRatio = 0.88f,
-            stiffness = 300f
+            dampingRatio = 0.86f,
+            stiffness = 260f
         )
     )
 
     var isDraggingItem by remember { mutableStateOf(false) }
 
-    // Smooth return-from-app spring settle when coming back to GlassOS 26
+    // Track last launched app & exact icon bounds so returning to Home plays an unmistakable fly-back-to-icon animation!
+    var lastLaunchedApp by remember { mutableStateOf<AppInfo?>(null) }
+    var lastLaunchedBounds by remember { mutableStateOf<Rect?>(null) }
     var launchedAppRecently by remember { mutableStateOf(false) }
+    var returnFlybackTrigger by remember { mutableIntStateOf(0) }
     val returnSettleScale = remember { Animatable(1f) }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && launchedAppRecently) {
                 launchedAppRecently = false
+                returnFlybackTrigger++
                 scope.launch {
-                    returnSettleScale.snapTo(1.042f)
+                    returnSettleScale.snapTo(1.12f)
                     returnSettleScale.animateTo(
                         targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f)
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f)
                     )
                 }
             }
@@ -158,9 +164,9 @@ fun LauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Smooth rubber-band Spotlight pull-down via NestedScrollConnection (never fights vertical scroll!)
+    // Direct 1:1 vertical Spotlight pull-down (zero conflict since Home pages don't scroll vertically!)
     var spotlightPullPx by remember { mutableFloatStateOf(0f) }
-    val pullThresholdPx = with(density) { 54.dp.toPx() }
+    val pullThresholdPx = with(density) { 44.dp.toPx() }
     val pullProgress = (spotlightPullPx / pullThresholdPx).coerceIn(0f, 1f)
 
     val hasBlockingOverlay = state.isSpotlightOpen ||
@@ -171,51 +177,6 @@ fun LauncherScreen(
         state.isSettingsOpen ||
         state.folderPickerAppKey != null ||
         state.editingNoteWidgetId != null
-
-    val spotlightNestedScroll = remember(hasBlockingOverlay, state.isJiggleMode, isAppLibraryPage, settings.enableHaptics) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (hasBlockingOverlay || state.isJiggleMode || isAppLibraryPage || source != NestedScrollSource.UserInput) {
-                    return Offset.Zero
-                }
-                // If currently pulling Spotlight and user reverses upward, smoothly retract first
-                if (spotlightPullPx > 0f && available.y < 0f) {
-                    val consumedY = available.y.coerceAtLeast(-spotlightPullPx)
-                    spotlightPullPx = (spotlightPullPx + consumedY).coerceAtLeast(0f)
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (hasBlockingOverlay || state.isJiggleMode || isAppLibraryPage || source != NestedScrollSource.UserInput) {
-                    return Offset.Zero
-                }
-                // Unconsumed downward drag at top of page pulls Spotlight 1:1 with rubber-band resistance
-                if (available.y > 0f) {
-                    val damped = available.y * 0.62f
-                    spotlightPullPx = (spotlightPullPx + damped).coerceAtMost(pullThresholdPx * 1.6f)
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (spotlightPullPx > 0f) {
-                    val shouldOpen = spotlightPullPx >= pullThresholdPx || available.y > 650f
-                    spotlightPullPx = 0f
-                    if (shouldOpen) {
-                        if (settings.enableHaptics) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
-                        viewModel.openSpotlight()
-                    }
-                    return Velocity(0f, available.y)
-                }
-                return Velocity.Zero
-            }
-        }
-    }
 
     // Smoothly return to Page 0 when pressing Home button/gesture while on Launcher
     LaunchedEffect(homePressEvents) {
@@ -241,23 +202,24 @@ fun LauncherScreen(
 
     // Hardware blur activates ONLY while an overlay is open or pulling Spotlight (0dp at idle = zero battery cost!)
     val targetBlur = when {
-        hasBlockingOverlay -> 20.dp
-        pullProgress > 0.04f -> (pullProgress * 18f).dp
+        hasBlockingOverlay -> 22.dp
+        pullProgress > 0.03f -> (pullProgress * 18f).dp
         else -> 0.dp
     }
     val animatedBlur by animateDpAsState(
         targetValue = targetBlur,
-        animationSpec = IosMotion.snappy(),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 280f),
         label = "overlayBlur"
     )
     val homeScale by animateFloatAsState(
         targetValue = when {
-            state.openFolder != null || state.openCategoryLibrary != null -> 0.93f
-            state.isSpotlightOpen -> 0.96f
-            pullProgress > 0.04f -> 1f - (pullProgress * 0.03f)
+            state.openFolder != null || state.openCategoryLibrary != null -> 0.91f
+            state.contextMenuTarget != null -> 0.94f
+            state.isSpotlightOpen -> 0.95f
+            pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
             else -> 1f
         },
-        animationSpec = IosMotion.fluid(),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f),
         label = "homeOverlayScale"
     )
 
@@ -275,17 +237,20 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    val launchWithSettle: (com.glassos.launcher.data.AppInfo, android.graphics.Rect?) -> Unit = { app, rect ->
+    val launchWithFlyback: (AppInfo, Rect?) -> Unit = { app, rect ->
+        lastLaunchedApp = app
+        lastLaunchedBounds = rect
         launchedAppRecently = true
         viewModel.launchApp(app, view, rect)
     }
 
     CompositionLocalProvider(
         LocalIos26IconPackEnabled provides settings.useIos26IconPack,
-        LocalSystemSnapshot provides snapshot
+        LocalSystemSnapshot provides snapshot,
+        LocalOverscrollConfiguration provides null // Eliminate Android's sticky Material stretch overscroll!
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Optional bundled iOS 26 Liquid Glass Wallpaper (off by default -> native Pixel wallpaper shows at 0% overhead)
+            // Optional bundled iOS 26 Liquid Glass Wallpaper (off by default -> native Pixel wallpaper at 0% overhead)
             if (settings.useBuiltInIosWallpaper) {
                 Image(
                     painter = painterResource(id = R.drawable.ios26_wallpaper),
@@ -302,25 +267,47 @@ fun LauncherScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .nestedScroll(spotlightNestedScroll)
                     .graphicsLayer {
                         val combinedScale = homeScale * returnSettleScale.value
                         scaleX = combinedScale
                         scaleY = combinedScale
-                        translationY = spotlightPullPx * 0.24f
+                        translationY = spotlightPullPx * 0.34f
                     }
                     .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
+                    .pointerInput(hasBlockingOverlay, state.isJiggleMode, isAppLibraryPage, settings.enableHaptics) {
+                        if (!hasBlockingOverlay && !state.isJiggleMode && !isAppLibraryPage) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    val shouldOpen = spotlightPullPx >= pullThresholdPx
+                                    spotlightPullPx = 0f
+                                    if (shouldOpen) {
+                                        if (settings.enableHaptics) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+                                        viewModel.openSpotlight()
+                                    }
+                                },
+                                onDragCancel = { spotlightPullPx = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    if (dragAmount > 0f || spotlightPullPx > 0f) {
+                                        spotlightPullPx = (spotlightPullPx + dragAmount * 0.72f)
+                                            .coerceIn(0f, pullThresholdPx * 1.7f)
+                                    }
+                                }
+                            )
+                        }
+                    }
             ) {
-                // Peeking Liquid Glass Spotlight indicator while pulling down
-                if (pullProgress > 0.08f && !state.isSpotlightOpen) {
+                // Peeking Liquid Glass Spotlight bar while pulling down
+                if (pullProgress > 0.06f && !state.isSpotlightOpen) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 6.dp)
                             .graphicsLayer {
                                 alpha = pullProgress
-                                scaleX = 0.86f + 0.14f * pullProgress
-                                scaleY = 0.86f + 0.14f * pullProgress
+                                scaleX = 0.84f + 0.16f * pullProgress
+                                scaleY = 0.84f + 0.16f * pullProgress
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -329,7 +316,7 @@ fun LauncherScreen(
                                 .fillMaxWidth()
                                 .height(42.dp),
                             shape = RoundedCornerShape(21.dp),
-                            intensity = 0.72f,
+                            intensity = 0.74f,
                             darkBackdrop = true
                         ) {
                             Row(
@@ -341,13 +328,13 @@ fun LauncherScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.85f),
+                                    tint = Color.White.copy(alpha = 0.88f),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (pullProgress >= 0.95f) "Suelta para abrir Spotlight" else "Desliza para buscar…",
-                                    color = Color.White.copy(alpha = 0.80f),
+                                    text = if (pullProgress >= 0.92f) "Suelta para abrir Spotlight" else "Desliza para buscar…",
+                                    color = Color.White.copy(alpha = 0.82f),
                                     fontSize = 14.sp
                                 )
                             }
@@ -446,7 +433,7 @@ fun LauncherScreen(
                     }
                 }
 
-                // 120Hz Zero-Recomposition Horizontal Pager (all pageOffset transforms inside graphicsLayer!)
+                // 120Hz Zero-Recomposition Horizontal Pager
                 HorizontalPager(
                     state = pagerState,
                     flingBehavior = iosFlingBehavior,
@@ -459,12 +446,11 @@ fun LauncherScreen(
                     val pageModifier = Modifier.graphicsLayer {
                         val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                         val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
-                        val scale = 1f - (absOffset * 0.032f)
+                        val scale = 1f - (absOffset * 0.036f)
                         scaleX = scale
                         scaleY = scale
-                        alpha = 1f - (absOffset * 0.12f)
-                        // Subtle iOS horizontal parallax depth during swipe
-                        translationX = signedOffset * -14f
+                        alpha = 1f - (absOffset * 0.14f)
+                        translationX = signedOffset * -18f
                     }
 
                     if (page < homePageCount) {
@@ -482,7 +468,7 @@ fun LauncherScreen(
                             iconCache = viewModel.iconCache,
                             settings = settings,
                             isJiggleMode = state.isJiggleMode,
-                            onLaunchApp = launchWithSettle,
+                            onLaunchApp = launchWithFlyback,
                             onLongPressApp = { app, rect ->
                                 viewModel.showContextMenu(
                                     app = app,
@@ -508,11 +494,11 @@ fun LauncherScreen(
                                     BuiltInWidgetType.SMART_STACK -> viewModel.openSpotlight()
                                     BuiltInWidgetType.CLOCK -> {
                                         state.allApps.firstOrNull { it.packageName.contains("clock", ignoreCase = true) }
-                                            ?.let { launchWithSettle(it, null) }
+                                            ?.let { launchWithFlyback(it, null) }
                                     }
                                     BuiltInWidgetType.CALENDAR -> {
                                         state.allApps.firstOrNull { it.packageName.contains("calendar", ignoreCase = true) }
-                                            ?.let { launchWithSettle(it, null) }
+                                            ?.let { launchWithFlyback(it, null) }
                                     }
                                     BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
                                 }
@@ -531,7 +517,7 @@ fun LauncherScreen(
                             badgesByPackage = state.badgesByPackage,
                             enableBadges = settings.enableBadges,
                             enableHaptics = settings.enableHaptics,
-                            onLaunchApp = launchWithSettle,
+                            onLaunchApp = launchWithFlyback,
                             onLongPressApp = { app, rect ->
                                 viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                             },
@@ -541,7 +527,7 @@ fun LauncherScreen(
                     }
                 }
 
-                // Floating Liquid Glass Dock + Search/Dots Pill (fades away cleanly on App Library)
+                // Floating Liquid Glass Dock + Search/Dots Pill
                 if (dockVisibility > 0.02f) {
                     LiquidGlassDockArea(
                         dockApps = dockApps,
@@ -558,7 +544,7 @@ fun LauncherScreen(
                         enableHaptics = settings.enableHaptics,
                         isJiggleMode = state.isJiggleMode,
                         onSearchPillClick = { viewModel.openSpotlight() },
-                        onLaunchApp = launchWithSettle,
+                        onLaunchApp = launchWithFlyback,
                         onLongPressApp = { app, rect ->
                             viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
@@ -570,6 +556,17 @@ fun LauncherScreen(
                     )
                 }
             }
+
+            // --- RETURN-FROM-APP FLYBACK TO EXACT ICON ---
+            AppReturnFlybackOverlay(
+                app = lastLaunchedApp,
+                sourceBounds = lastLaunchedBounds,
+                triggerId = returnFlybackTrigger,
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity
+            )
 
             // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER (origin-to-icon morph) ---
             val openFolderSlot = state.openFolder?.let { open ->
@@ -593,7 +590,7 @@ fun LauncherScreen(
                 onRename = { newName ->
                     state.openFolder?.let { viewModel.renameFolder(it.pageIndex, it.folderId, newName) }
                 },
-                onLaunchApp = launchWithSettle,
+                onLaunchApp = launchWithFlyback,
                 onLongPressApp = { app, rect ->
                     state.openFolder?.let { open ->
                         viewModel.showContextMenu(app, open.pageIndex, open.folderId, isInDock = false, sourceBounds = rect)
@@ -618,7 +615,7 @@ fun LauncherScreen(
                 enableBadges = settings.enableBadges,
                 enableHaptics = settings.enableHaptics,
                 onDismiss = { viewModel.openLibraryCategory(null) },
-                onLaunchApp = launchWithSettle,
+                onLaunchApp = launchWithFlyback,
                 onLongPressApp = { app, rect ->
                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                 }
@@ -641,7 +638,7 @@ fun LauncherScreen(
                 onQueryChange = { viewModel.updateSpotlightQuery(it) },
                 onRecordSearch = { viewModel.recordSpotlightSearch(it) },
                 onDismiss = { viewModel.closeSpotlight() },
-                onLaunchApp = launchWithSettle,
+                onLaunchApp = launchWithFlyback,
                 onLongPressApp = { app, rect ->
                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                 }

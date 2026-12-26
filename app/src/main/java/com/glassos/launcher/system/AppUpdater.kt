@@ -42,6 +42,11 @@ sealed interface UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult
 }
 
+enum class InstallLaunchStatus {
+    INSTALLER_OPENED,
+    NEED_UNKNOWN_SOURCES_PERMISSION
+}
+
 /**
  * On-demand 1-tap GitHub Releases updater.
  * Never polls in the background — only runs when the user taps "Buscar actualización".
@@ -50,6 +55,22 @@ object AppUpdater {
     private const val REPO = "marriohndz-creator/glassos-26-launcher"
     private const val LATEST_API = "https://api.github.com/repos/$REPO/releases/latest"
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun canRequestPackageInstalls(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else true
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(permIntent)
+        }
+    }
 
     suspend fun checkLatestRelease(): UpdateCheckResult = withContext(Dispatchers.IO) {
         runCatching {
@@ -96,7 +117,7 @@ object AppUpdater {
         context: Context,
         apkUrl: String,
         onProgress: (Float) -> Unit
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<InstallLaunchStatus> = withContext(Dispatchers.IO) {
         runCatching {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val outFile = File(updatesDir, "glassos26-update.apk")
@@ -128,21 +149,25 @@ object AppUpdater {
             }
 
             withContext(Dispatchers.Main) {
-                launchApkInstaller(context, outFile)
+                if (!canRequestPackageInstalls(context)) {
+                    openInstallPermissionSettings(context)
+                    InstallLaunchStatus.NEED_UNKNOWN_SOURCES_PERMISSION
+                } else {
+                    launchApkInstaller(context, outFile)
+                    InstallLaunchStatus.INSTALLER_OPENED
+                }
             }
         }
     }
 
-    private fun launchApkInstaller(context: Context, apkFile: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            val permIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(permIntent)
-            return
-        }
+    fun installCachedApkIfPresent(context: Context): Boolean {
+        val file = File(File(context.cacheDir, "updates"), "glassos26-update.apk")
+        if (!file.exists() || !canRequestPackageInstalls(context)) return false
+        launchApkInstaller(context, file)
+        return true
+    }
 
+    private fun launchApkInstaller(context: Context, apkFile: File) {
         val apkUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
