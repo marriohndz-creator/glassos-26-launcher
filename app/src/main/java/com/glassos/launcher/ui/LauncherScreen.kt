@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -74,6 +75,7 @@ import com.glassos.launcher.R
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
+import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.system.rememberSystemSnapshot
 import com.glassos.launcher.ui.components.AppLaunchPopOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
@@ -85,6 +87,7 @@ import com.glassos.launcher.ui.components.LocalIconBoundsRegistry
 import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
 import com.glassos.launcher.ui.components.LocalLandingIconEvent
 import com.glassos.launcher.ui.components.LocalLaunchingIconKey
+import com.glassos.launcher.ui.components.LocalOutgoingIconKey
 import com.glassos.launcher.ui.components.LocalSystemSnapshot
 import com.glassos.launcher.ui.home.HomePageGrid
 import com.glassos.launcher.ui.library.AppLibraryPage
@@ -111,6 +114,7 @@ fun LauncherScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val snapshot by rememberSystemSnapshot()
+    val activityContext = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -148,7 +152,8 @@ fun LauncherScreen(
     // Live root-coordinate registry of all Home & Dock icons
     val iconBoundsRegistry = remember { mutableMapOf<String, Rect>() }
 
-    // --- Frame-0 Icon-to-Fullscreen Launch Pop-Up + Option A SpringBoard Return Landing ---
+    // --- iLauncher Native Launch (Activity.startActivity + makeScaleUpAnimation) + Optional Glass Pop-up ---
+    var outgoingAppKey by remember { mutableStateOf<String?>(null) }
     var launchingApp by remember { mutableStateOf<AppInfo?>(null) }
     var launchingBounds by remember { mutableStateOf<Rect?>(null) }
     var launchTriggerId by remember { mutableIntStateOf(0) }
@@ -179,13 +184,14 @@ fun LauncherScreen(
                     scope.launch { springboardSettleScale.snapTo(1f) }
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    // Always clear outgoing launch wash on resume so Home never gets stuck blurred
+                    outgoingAppKey = null
                     if (wentBackgroundAfterLaunch && lastLaunchedApp != null) {
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
                         landingTriggerId++
                         scope.launch {
-                            // Brief handoff wait so Pixel's system close reveals GlassOS 26 right as SpringBoard settles
-                            delay(110)
+                            delay(95)
                             springboardSettleScale.snapTo(1.085f)
                             springboardSettleScale.animateTo(
                                 targetValue = 1f,
@@ -227,6 +233,7 @@ fun LauncherScreen(
     // Smoothly return to Page 0 when pressing Home button/gesture while already on Launcher
     LaunchedEffect(homePressEvents) {
         homePressEvents.collect {
+            outgoingAppKey = null
             viewModel.handleBackPress()
             viewModel.closeSpotlight()
             viewModel.closeFolder()
@@ -238,6 +245,7 @@ fun LauncherScreen(
     }
 
     BackHandler(enabled = true) {
+        outgoingAppKey = null
         val consumed = viewModel.handleBackPress()
         if (!consumed && pagerState.currentPage != 0) {
             scope.launch {
@@ -249,6 +257,7 @@ fun LauncherScreen(
     // Hardware blur stays 100% synced to pop-up & launch progress (0dp at idle = 0% battery drain!)
     val targetBlur = when {
         hasNonPopOverlay -> 22.dp
+        outgoingAppKey != null -> 16.dp
         launchProgress > 0.02f -> (launchProgress * 14f).dp
         maxPopProgress > 0.02f -> (maxPopProgress * 22f).dp
         pullProgress > 0.03f -> (pullProgress * 18f).dp
@@ -256,8 +265,14 @@ fun LauncherScreen(
     }
     val animatedBlur by animateDpAsState(
         targetValue = targetBlur,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
         label = "overlayBlur"
+    )
+
+    val outgoingHomeScale by animateFloatAsState(
+        targetValue = if (outgoingAppKey != null) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+        label = "outgoingHomeScale"
     )
 
     val overlayHomeScale = when {
@@ -265,7 +280,7 @@ fun LauncherScreen(
         launchProgress > 0.01f -> 1f + (launchProgress * 0.12f)
         maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.08f)
         pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
-        else -> 1f
+        else -> outgoingHomeScale
     }
 
     val dockVisibility by animateFloatAsState(
@@ -287,17 +302,31 @@ fun LauncherScreen(
         if (app != null && landingTriggerId > 0) LandingIconEvent(app.key, landingTriggerId) else null
     }
 
-    // Frame-0 icon-to-fullscreen Liquid Glass pop-up launch (works on Pixel without Developer Options tweaks!)
+    // Launches via selected mode: iLauncher native Activity.startActivity(makeScaleUpAnimation) OR 260ms Glass Pop-up
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
-        if (launchingApp == null) {
-            val resolved = rect ?: iconBoundsRegistry[app.key]
-            launchingApp = app
-            launchingBounds = resolved
-            lastLaunchedApp = app
-            lastLaunchedBounds = resolved
-            awaitingReturn = true
-            wentBackgroundAfterLaunch = false
-            launchTriggerId++
+        val resolved = rect ?: iconBoundsRegistry[app.key]
+        lastLaunchedApp = app
+        lastLaunchedBounds = resolved
+        awaitingReturn = true
+        wentBackgroundAfterLaunch = false
+
+        when (settings.launchAnimMode) {
+            LaunchAnimMode.ILAUNCHER_NATIVE -> {
+                outgoingAppKey = app.key
+                viewModel.launchApp(app, activityContext, view, resolved)
+                // Safety reset in case the target app fails to open or opens a non-stopping dialog
+                scope.launch {
+                    delay(700)
+                    if (!wentBackgroundAfterLaunch) outgoingAppKey = null
+                }
+            }
+            LaunchAnimMode.GLASS_POPUP -> {
+                if (launchingApp == null) {
+                    launchingApp = app
+                    launchingBounds = resolved
+                    launchTriggerId++
+                }
+            }
         }
     }
 
@@ -307,6 +336,7 @@ fun LauncherScreen(
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
         LocalLaunchingIconKey provides launchingApp?.key,
+        LocalOutgoingIconKey provides outgoingAppKey,
         LocalOverscrollConfiguration provides null
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -788,7 +818,7 @@ fun LauncherScreen(
                 onProgressChanged = { p -> launchProgress = p },
                 onLaunchActivityNow = {
                     launchingApp?.let { app ->
-                        viewModel.launchApp(app, view, launchingBounds)
+                        viewModel.launchApp(app, activityContext, view, launchingBounds)
                     }
                 },
                 onFinished = {

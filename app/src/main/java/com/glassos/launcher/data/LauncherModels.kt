@@ -90,6 +90,12 @@ enum class IconStyle(val label: String) {
 }
 
 @Serializable
+enum class LaunchAnimMode(val label: String) {
+    ILAUNCHER_NATIVE("Nativa iLauncher"),
+    GLASS_POPUP("Pop-up Cristal 26")
+}
+
+@Serializable
 @Immutable
 data class LauncherSettings(
     val iconStyle: IconStyle = IconStyle.LIQUID_GLASS,
@@ -102,7 +108,8 @@ data class LauncherSettings(
     val enableBadges: Boolean = true,
     val enableHaptics: Boolean = true,
     val useIos26IconPack: Boolean = true,
-    val useBuiltInIosWallpaper: Boolean = false
+    val useBuiltInIosWallpaper: Boolean = false,
+    val launchAnimMode: LaunchAnimMode = LaunchAnimMode.ILAUNCHER_NATIVE
 )
 
 @Serializable

@@ -2,7 +2,6 @@ package com.glassos.launcher.ui.components
 
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -37,8 +36,6 @@ import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.theme.DefaultSquircleShape
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import kotlinx.coroutines.delay
-
-private val IosLaunchEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
 /**
  * True Frame-0 iOS 26 origin-to-center pop-up & return-to-icon morph container
@@ -173,13 +170,13 @@ fun AppLaunchPopOverlay(
         onProgressChanged(0f)
         var launched = false
 
-        // 215ms unmistakable iOS ease-out launch zoom directly from the exact tapped icon
+        // Smooth 260ms full expansion from exact icon -> full screen; fire Activity at 96% (~230ms real)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 215, easing = IosLaunchEasing)
+            animationSpec = tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         ) {
             onProgressChanged(value)
-            if (!launched && value >= 0.86f) {
+            if (!launched && value >= 0.96f) {
                 launched = true
                 onLaunchActivityNow()
             }

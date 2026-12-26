@@ -50,26 +50,27 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Launches an app directly from the icon's exact bounds using Android's native
-     * clip-reveal animation (relative to sourceView) + exact screen-space sourceBounds.
+     * Launches an app using the proven iLauncher / Android Activity technique:
+     * foreground Activity.startActivity + ActivityOptions.makeScaleUpAnimation anchored
+     * to the tapped icon's exact rootView bounds so the incoming app window grows directly
+     * out of the icon on Pixel (Android 12-16).
      */
-    fun launchApp(app: AppInfo, sourceView: View? = null, rootBounds: Rect? = null): Boolean {
-        val service = launcherApps ?: return false
+    fun launchApp(
+        app: AppInfo,
+        launcherContext: Context = context,
+        sourceView: View? = null,
+        rootBounds: Rect? = null
+    ): Boolean {
         val component = ComponentName(app.packageName, app.activityName)
+        val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            this.component = component
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }
 
-        var screenBounds: Rect? = null
         val optionsBundle = when {
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
-                val loc = IntArray(2)
-                sourceView.getLocationOnScreen(loc)
-                screenBounds = Rect(
-                    rootBounds.left + loc[0],
-                    rootBounds.top + loc[1],
-                    rootBounds.right + loc[0],
-                    rootBounds.bottom + loc[1]
-                )
-                // makeClipRevealAnimation takes coordinates relative to sourceView (exact boundsInRoot!)
-                ActivityOptions.makeClipRevealAnimation(
+                ActivityOptions.makeScaleUpAnimation(
                     sourceView,
                     rootBounds.left.coerceAtLeast(0),
                     rootBounds.top.coerceAtLeast(0),
@@ -78,7 +79,7 @@ class AppRepository(private val context: Context) {
                 ).toBundle()
             }
             sourceView != null -> {
-                ActivityOptions.makeClipRevealAnimation(
+                ActivityOptions.makeScaleUpAnimation(
                     sourceView,
                     sourceView.width / 2,
                     sourceView.height / 2,
@@ -89,19 +90,30 @@ class AppRepository(private val context: Context) {
             else -> null
         }
 
-        return runCatching {
-            service.startMainActivity(component, Process.myUserHandle(), screenBounds, optionsBundle)
+        // Primary path: foreground Activity.startActivity preserves WindowToken for ANIM_SCALE_UP!
+        val primaryOk = runCatching {
+            launcherContext.startActivity(launchIntent, optionsBundle)
             true
-        }.getOrElse {
-            runCatching {
-                val intent = context.packageManager.getLaunchIntentForPackage(app.packageName)
-                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (intent != null) {
-                    context.startActivity(intent, optionsBundle)
-                    true
-                } else false
-            }.getOrDefault(false)
-        }
+        }.getOrDefault(false)
+        if (primaryOk) return true
+
+        // Fallback 1: PackageManager launch intent
+        val fallbackOk = runCatching {
+            val pmIntent = launcherContext.packageManager.getLaunchIntentForPackage(app.packageName)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (pmIntent != null) {
+                launcherContext.startActivity(pmIntent, optionsBundle)
+                true
+            } else false
+        }.getOrDefault(false)
+        if (fallbackOk) return true
+
+        // Fallback 2: LauncherApps service
+        val service = launcherApps ?: return false
+        return runCatching {
+            service.startMainActivity(component, Process.myUserHandle(), rootBounds, optionsBundle)
+            true
+        }.getOrDefault(false)
     }
 
     fun getAppShortcuts(packageName: String): List<AppShortcutItem> {

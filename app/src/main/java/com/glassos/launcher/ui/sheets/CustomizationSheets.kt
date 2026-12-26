@@ -72,6 +72,7 @@ import com.glassos.launcher.BuildConfig
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.data.LauncherSettings
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.AppUpdater
@@ -277,6 +278,22 @@ fun CustomizeLauncherOverlay(
                             onClick = { onUpdateSettings { it.copy(largeIcons = true) } },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    // 2b. App Launch Animation Mode (iLauncher Native vs Liquid Glass Pop-up)
+                    SectionLabel("ANIMACIÓN AL ABRIR APPS")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LaunchAnimMode.entries.forEach { mode ->
+                            ToggleChip(
+                                label = mode.label,
+                                selected = settings.launchAnimMode == mode,
+                                onClick = { onUpdateSettings { it.copy(launchAnimMode = mode) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     // 3. Liquid Glass Intensity Slider

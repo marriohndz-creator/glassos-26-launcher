@@ -92,6 +92,7 @@ val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
 val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, Rect>?> { null }
 val LocalLandingIconEvent = compositionLocalOf<LandingIconEvent?> { null }
 val LocalLaunchingIconKey = compositionLocalOf<String?> { null }
+val LocalOutgoingIconKey = compositionLocalOf<String?> { null }
 
 private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
@@ -109,8 +110,9 @@ fun rememberAppIconBitmap(app: AppInfo, iconCache: IconCache): ImageBitmap? {
 
 /**
  * Authentic iOS 26 app icon with Liquid Glass / Classic / Dark / Tinted rendering,
- * bundled iOS 26 Icon Pack, live dynamic Calendar & Clock tiles, spring press physics,
- * Option A elastic landing catch bounce, and zero-idle-cost Jiggle Mode.
+ * bundled iOS 26 Icon Pack, live dynamic Calendar & Clock tiles, iLauncher outgoing
+ * spring-squash + dissolve into growing app window, elastic landing catch bounce,
+ * and zero-idle-cost Jiggle Mode.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -135,6 +137,7 @@ fun IosAppIcon(
     val boundsRegistry = LocalIconBoundsRegistry.current
     val landingEvent = LocalLandingIconEvent.current
     val isLiftingOff = LocalLaunchingIconKey.current == app.key
+    val isOutgoingNative = LocalOutgoingIconKey.current == app.key
     val liveType = remember(app.packageName, useIosPack) {
         if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
     }
@@ -142,9 +145,23 @@ fun IosAppIcon(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.87f else 1f,
-        animationSpec = IosMotion.tapBounce(),
+        targetValue = when {
+            isOutgoingNative -> 0.84f
+            isPressed -> 0.87f
+            else -> 1f
+        },
+        animationSpec = if (isOutgoingNative) {
+            androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 400f)
+        } else {
+            IosMotion.tapBounce()
+        },
         label = "iconPressScale"
+    )
+    // Smoothly dissolves the icon into Android's growing app window (iLauncher / iOS 26 style)
+    val outgoingAlpha by animateFloatAsState(
+        targetValue = if (isOutgoingNative) 0f else 1f,
+        animationSpec = tween(durationMillis = 200),
+        label = "iconOutgoingAlpha"
     )
 
     // Option A elastic landing catch on the exact icon of the app you just returned from
@@ -152,13 +169,13 @@ fun IosAppIcon(
     val landingTriggerForThisApp = if (landingEvent?.appKey == app.key) landingEvent.triggerId else 0
     LaunchedEffect(landingTriggerForThisApp) {
         if (landingTriggerForThisApp > 0) {
-            kotlinx.coroutines.delay(110)
+            kotlinx.coroutines.delay(95)
             catchScale.snapTo(1.22f)
             catchScale.animateTo(
                 targetValue = 1f,
                 animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.52f,
-                    stiffness = 280f
+                    dampingRatio = 0.45f,
+                    stiffness = 240f
                 )
             )
         }
@@ -195,7 +212,7 @@ fun IosAppIcon(
                 scaleX = combined
                 scaleY = combined
                 rotationZ = jiggleRotation
-                alpha = if (isLiftingOff) 0f else 1f
+                alpha = if (isLiftingOff) 0f else outgoingAlpha
             }
             .combinedClickable(
                 interactionSource = interactionSource,
