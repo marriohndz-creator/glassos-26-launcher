@@ -11,6 +11,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -108,9 +110,11 @@ fun SpotlightOverlay(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(IosMotion.snappy()) +
-            slideInVertically(initialOffsetY = { -it / 8 }, animationSpec = IosMotion.snappy()),
-        exit = fadeOut(tween(150)) +
-            slideOutVertically(targetOffsetY = { -it / 10 }, animationSpec = tween(150))
+            scaleIn(initialScale = 0.90f, animationSpec = IosMotion.fluid()) +
+            slideInVertically(initialOffsetY = { -it / 10 }, animationSpec = IosMotion.fluid()),
+        exit = fadeOut(tween(160)) +
+            scaleOut(targetScale = 0.92f, animationSpec = tween(160)) +
+            slideOutVertically(targetOffsetY = { -it / 12 }, animationSpec = tween(160))
     ) {
         LaunchedEffect(Unit) {
             runCatching {

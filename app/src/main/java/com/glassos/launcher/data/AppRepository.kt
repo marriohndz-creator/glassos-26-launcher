@@ -52,31 +52,11 @@ class AppRepository(private val context: Context) {
     fun launchApp(app: AppInfo, sourceView: View? = null, sourceBounds: Rect? = null): Boolean {
         val service = launcherApps ?: return false
         val component = ComponentName(app.packageName, app.activityName)
-        val optionsBundle = when {
-            sourceView != null && sourceBounds != null -> {
-                val loc = IntArray(2)
-                sourceView.getLocationOnScreen(loc)
-                val relLeft = (sourceBounds.left - loc[0]).coerceAtLeast(0)
-                val relTop = (sourceBounds.top - loc[1]).coerceAtLeast(0)
-                ActivityOptions.makeScaleUpAnimation(
-                    sourceView,
-                    relLeft,
-                    relTop,
-                    sourceBounds.width().coerceAtLeast(1),
-                    sourceBounds.height().coerceAtLeast(1)
-                ).toBundle()
-            }
-            sourceView != null -> {
-                ActivityOptions.makeScaleUpAnimation(
-                    sourceView,
-                    sourceView.width / 2,
-                    sourceView.height / 2,
-                    1,
-                    1
-                ).toBundle()
-            }
-            else -> null
-        }
+        val optionsBundle = ActivityOptions.makeCustomAnimation(
+            context,
+            android.R.anim.fade_in,
+            0
+        ).toBundle()
 
         return runCatching {
             service.startMainActivity(component, Process.myUserHandle(), sourceBounds, optionsBundle)

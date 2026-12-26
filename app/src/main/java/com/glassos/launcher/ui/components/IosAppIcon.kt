@@ -84,6 +84,8 @@ import kotlin.math.sin
 
 val LocalIos26IconPackEnabled = compositionLocalOf { true }
 val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
+val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, Rect>?> { null }
+val LocalHiddenIconKey = compositionLocalOf<String?> { null }
 
 private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
@@ -124,6 +126,9 @@ fun IosAppIcon(
 ) {
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
+    val boundsRegistry = LocalIconBoundsRegistry.current
+    val hiddenIconKey = LocalHiddenIconKey.current
+    val isTemporarilyHidden = hiddenIconKey == app.key
     val liveType = remember(app.packageName, useIosPack) {
         if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
     }
@@ -166,6 +171,7 @@ fun IosAppIcon(
                 scaleX = scale
                 scaleY = scale
                 rotationZ = jiggleRotation
+                alpha = if (isTemporarilyHidden) 0f else 1f
             }
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -200,7 +206,11 @@ fun IosAppIcon(
                 liveIconType = liveType,
                 modifier = Modifier.onGloballyPositioned { coords ->
                     val b = coords.boundsInWindow()
-                    windowRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    val r = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    windowRect = r
+                    if (r.width() > 0 && r.height() > 0) {
+                        boundsRegistry?.put(app.key, r)
+                    }
                 }
             )
 
