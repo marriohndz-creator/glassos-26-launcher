@@ -49,8 +49,13 @@ class IconCache(private val context: Context) {
                 val resId = Ios26IconPack.drawableResFor(app)
                 if (resId != null) {
                     val decoded = runCatching {
-                        val raw = BitmapFactory.decodeResource(context.resources, resId)
-                        raw?.asImageBitmap()
+                        val raw = BitmapFactory.decodeResource(context.resources, resId) ?: return@runCatching null
+                        val scaled = if (raw.width > iconPx || raw.height > iconPx) {
+                            val s = Bitmap.createScaledBitmap(raw, iconPx, iconPx, true)
+                            if (s !== raw) raw.recycle()
+                            s
+                        } else raw
+                        scaled.asImageBitmap()
                     }.getOrNull()
                     if (decoded != null) {
                         cache.put(key, decoded)

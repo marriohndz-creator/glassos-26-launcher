@@ -123,21 +123,20 @@ fun IosAppIcon(
     iconStyle: IconStyle,
     tintColor: Color,
     glassIntensity: Float,
-    iconSize: Dp = 62.dp,
+    iconSize: Dp = 58.dp,
     showLabel: Boolean = true,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
     enableHaptics: Boolean = true,
     onClick: (Rect?) -> Unit,
     onLongClick: (Rect?) -> Unit,
-    onRemoveInJiggle: (() -> Unit)? = null,
+    onRemoveInJiggle: ((Rect?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
     val boundsRegistry = LocalIconBoundsRegistry.current
     val landingEvent = LocalLandingIconEvent.current
-    val isLiftingOff = LocalLaunchingIconKey.current == app.key
     val isOutgoingNative = LocalOutgoingIconKey.current == app.key
     val liveType = remember(app.packageName, useIosPack) {
         if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
@@ -147,51 +146,27 @@ fun IosAppIcon(
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isOutgoingNative -> 0.84f
-            isPressed -> 0.87f
+            isOutgoingNative -> 0.88f
+            isPressed -> 0.88f
             else -> 1f
         },
-        animationSpec = if (isOutgoingNative) {
-            androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 400f)
-        } else {
-            IosMotion.tapBounce()
-        },
+        animationSpec = IosMotion.tapBounce(),
         label = "iconPressScale"
     )
-    // Smoothly dissolves the icon into Android's growing app window (iLauncher / iOS 26 style)
-    val outgoingAlpha by animateFloatAsState(
-        targetValue = if (isOutgoingNative) 0f else 1f,
-        animationSpec = tween(durationMillis = 200),
-        label = "iconOutgoingAlpha"
-    )
 
-    // Elastic landing catch on the exact icon of the app you just returned from
+    // Clean, subtle organic landing pulse on the exact icon of the app you just returned from
     val catchScale = remember { androidx.compose.animation.core.Animatable(1f) }
     val landingTriggerForThisApp = if (landingEvent?.appKey == app.key) landingEvent.triggerId else 0
-    val isSubtleDock = landingEvent?.subtleDockBounce == true
-    LaunchedEffect(landingTriggerForThisApp, isSubtleDock) {
+    LaunchedEffect(landingTriggerForThisApp) {
         if (landingTriggerForThisApp > 0) {
-            if (isSubtleDock) {
-                // Crisp, subtle iOS dock-into-slot micro-settle right as the morph card finishes landing
-                catchScale.snapTo(0.93f)
-                catchScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.54f,
-                        stiffness = 520f
-                    )
+            catchScale.snapTo(1.10f)
+            catchScale.animateTo(
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.62f,
+                    stiffness = 340f
                 )
-            } else {
-                kotlinx.coroutines.delay(95)
-                catchScale.snapTo(1.22f)
-                catchScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = 0.45f,
-                        stiffness = 240f
-                    )
-                )
-            }
+            )
         }
     }
 
@@ -203,8 +178,8 @@ fun IosAppIcon(
         val duration = remember(app.key) { 125 + (abs(app.key.hashCode()) % 3) * 14 }
         val infinite = rememberInfiniteTransition(label = "jiggle")
         val angle by infinite.animateFloat(
-            initialValue = -2.1f,
-            targetValue = 2.1f,
+            initialValue = -2.0f,
+            targetValue = 2.0f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = duration, delayMillis = 0, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse,
@@ -226,7 +201,6 @@ fun IosAppIcon(
                 scaleX = combined
                 scaleY = combined
                 rotationZ = jiggleRotation
-                alpha = if (isLiftingOff) 0f else outgoingAlpha
             }
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -248,7 +222,7 @@ fun IosAppIcon(
         verticalArrangement = Arrangement.Top
     ) {
         Box(
-            modifier = Modifier.size(iconSize + 8.dp),
+            modifier = Modifier.size(iconSize),
             contentAlignment = Alignment.Center
         ) {
             IosIconTile(
@@ -274,7 +248,7 @@ fun IosAppIcon(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-1).dp, y = 0.dp)
+                        .offset(x = 5.dp, y = (-5).dp)
                         .shadow(4.dp, CircleShape)
                         .background(GlassPalette.BadgeRed, CircleShape)
                         .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
@@ -298,16 +272,16 @@ fun IosAppIcon(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .offset(x = 0.dp, y = 0.dp)
+                        .offset(x = (-5).dp, y = (-5).dp)
                         .size(22.dp)
                         .shadow(3.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Color(0xD8D8DCE6))
+                        .background(Color(0xE0D8DCE6))
                         .border(0.8.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                         .combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = onRemoveInJiggle
+                            onClick = { onRemoveInJiggle(rootRect) }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -322,7 +296,7 @@ fun IosAppIcon(
         }
 
         if (showLabel) {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = app.label,
                 color = Color.White,
@@ -339,7 +313,7 @@ fun IosAppIcon(
                     )
                 ),
                 modifier = Modifier
-                    .widthIn(max = iconSize + 14.dp)
+                    .widthIn(max = iconSize + 24.dp)
                     .padding(horizontal = 2.dp)
             )
         }

@@ -84,18 +84,18 @@ fun LiquidGlassDockArea(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(bottom = 12.dp),
+            .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Smart iOS 26 Pill: shows page indicator dots during swipe, morphs to Liquid Glass "Buscar" pill at rest
-        val showDots = isScrollingPages || !showSearchPill || pageCount > 1 && currentPage == pageCount
+        val showDots = isScrollingPages || !showSearchPill
         LiquidGlassSurface(
             modifier = Modifier
                 .graphicsLayer {
                     scaleX = pillScale
                     scaleY = pillScale
                 }
-                .height(30.dp)
+                .height(26.dp)
                 .clickable(
                     interactionSource = pillInteraction,
                     indication = null,
@@ -115,18 +115,18 @@ fun LiquidGlassDockArea(
                     fadeIn(IosMotion.snappy()) togetherWith fadeOut(IosMotion.snappy())
                 },
                 label = "pillMode",
-                modifier = Modifier.padding(horizontal = 14.dp)
+                modifier = Modifier.padding(horizontal = 13.dp)
             ) { dotsMode ->
                 if (dotsMode) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.height(30.dp)
+                        modifier = Modifier.height(26.dp)
                     ) {
                         for (i in 0 until pageCount) {
                             val selected = i == currentPage
                             val dotSize by animateDpAsState(
-                                targetValue = if (selected) 7.5.dp else 5.5.dp,
+                                targetValue = if (selected) 7.dp else 5.dp,
                                 animationSpec = IosMotion.snappy(),
                                 label = "dotSize"
                             )
@@ -144,19 +144,19 @@ fun LiquidGlassDockArea(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.height(30.dp)
+                        modifier = Modifier.height(26.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Buscar",
                             tint = Color.White.copy(alpha = 0.92f),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Buscar",
                             color = Color.White.copy(alpha = 0.94f),
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -164,21 +164,21 @@ fun LiquidGlassDockArea(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Floating iOS 26 Liquid Glass Dock Capsule (continuous 35dp radius)
+        // Floating iOS 26 Liquid Glass Dock Capsule (sleek 30dp radius, 58dp icons)
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            shape = RoundedCornerShape(35.dp),
+                .padding(horizontal = 12.dp),
+            shape = RoundedCornerShape(30.dp),
             intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
             elevation = 14.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 10.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -190,7 +190,7 @@ fun LiquidGlassDockArea(
                         iconStyle = iconStyle,
                         tintColor = tintColor,
                         glassIntensity = glassIntensity,
-                        iconSize = 62.dp,
+                        iconSize = 58.dp,
                         showLabel = false,
                         badgeCount = badge,
                         isJiggleMode = isJiggleMode,

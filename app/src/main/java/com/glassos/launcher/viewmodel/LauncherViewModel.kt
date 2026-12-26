@@ -37,7 +37,15 @@ data class ContextMenuTarget(
     val pageIndex: Int?, // null if in Dock or App Library
     val folderId: String?,
     val isInDock: Boolean,
+    val isOnHomeScreen: Boolean,
     val shortcuts: List<AppShortcutItem>,
+    val sourceBounds: Rect? = null
+)
+
+@Immutable
+data class FolderContextMenuTarget(
+    val pageIndex: Int,
+    val folder: HomeItem.FolderSlot,
     val sourceBounds: Rect? = null
 )
 
@@ -68,6 +76,7 @@ data class LauncherUiState(
     val openFolder: OpenFolderState? = null,
     val openCategoryLibrary: OpenCategoryState? = null,
     val contextMenuTarget: ContextMenuTarget? = null,
+    val folderMenuTarget: FolderContextMenuTarget? = null,
     val isWidgetGalleryOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val editingNoteWidgetId: String? = null,
@@ -203,10 +212,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         app: AppInfo,
         launcherContext: android.content.Context = getApplication(),
         sourceView: View? = null,
-        sourceBounds: Rect? = null,
-        useFadeHandoff: Boolean = false
+        sourceBounds: Rect? = null
     ) {
-        if (repository.launchApp(app, launcherContext, sourceView, sourceBounds, useFadeHandoff)) {
+        if (repository.launchApp(app, launcherContext, sourceView, sourceBounds)) {
             updateLayout { current ->
                 val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
                 current.copy(recentLaunchedKeys = updatedRecents)
@@ -215,7 +223,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     isSpotlightOpen = false,
                     spotlightQuery = "",
-                    contextMenuTarget = null
+                    contextMenuTarget = null,
+                    folderMenuTarget = null
                 )
             }
         }
@@ -242,7 +251,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 isJiggleMode = enabled,
-                contextMenuTarget = null
+                contextMenuTarget = null,
+                folderMenuTarget = null
             )
         }
     }
@@ -253,6 +263,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 isSpotlightOpen = true,
                 isJiggleMode = false,
                 contextMenuTarget = null,
+                folderMenuTarget = null,
                 openFolder = null
             )
         }
@@ -279,7 +290,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 openFolder = OpenFolderState(pageIndex, folderId, sourceBounds),
-                contextMenuTarget = null
+                contextMenuTarget = null,
+                folderMenuTarget = null
             )
         }
     }
@@ -296,6 +308,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun isAppOnHomeScreen(appKey: String): Boolean {
+        val layout = _uiState.value.layout
+        if (appKey in layout.dockAppKeys) return true
+        return layout.pages.any { page ->
+            page.any { item ->
+                when (item) {
+                    is HomeItem.AppSlot -> item.appKey == appKey
+                    is HomeItem.FolderSlot -> appKey in item.appKeys
+                }
+            }
+        }
+    }
+
     fun showContextMenu(
         app: AppInfo,
         pageIndex: Int?,
@@ -304,13 +329,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sourceBounds: Rect? = null
     ) {
         val shortcuts = repository.getAppShortcuts(app.packageName)
+        val onHome = isInDock || pageIndex != null || isAppOnHomeScreen(app.key)
         _uiState.update {
             it.copy(
+                folderMenuTarget = null,
                 contextMenuTarget = ContextMenuTarget(
                     app = app,
                     pageIndex = pageIndex,
                     folderId = folderId,
                     isInDock = isInDock,
+                    isOnHomeScreen = onHome,
                     shortcuts = shortcuts,
                     sourceBounds = sourceBounds
                 )
@@ -322,12 +350,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(contextMenuTarget = null) }
     }
 
+    fun showFolderContextMenu(pageIndex: Int, folder: HomeItem.FolderSlot, sourceBounds: Rect? = null) {
+        _uiState.update {
+            it.copy(
+                contextMenuTarget = null,
+                folderMenuTarget = FolderContextMenuTarget(pageIndex, folder, sourceBounds)
+            )
+        }
+    }
+
+    fun dismissFolderContextMenu() {
+        _uiState.update { it.copy(folderMenuTarget = null) }
+    }
+
     fun setWidgetGalleryOpen(open: Boolean) {
         _uiState.update { it.copy(isWidgetGalleryOpen = open) }
     }
 
     fun setSettingsOpen(open: Boolean) {
-        _uiState.update { it.copy(isSettingsOpen = open) }
+        _uiState.update { it.copy(isSettingsOpen = open, contextMenuTarget = null, folderMenuTarget = null) }
     }
 
     fun setEditingNoteWidget(widgetId: String?) {
@@ -344,6 +385,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             s.editingNoteWidgetId != null -> { setEditingNoteWidget(null); true }
             s.folderPickerAppKey != null -> { openFolderPickerForApp(null); true }
             s.contextMenuTarget != null -> { dismissContextMenu(); true }
+            s.folderMenuTarget != null -> { dismissFolderContextMenu(); true }
             s.isWidgetGalleryOpen -> { setWidgetGalleryOpen(false); true }
             s.isSettingsOpen -> { setSettingsOpen(false); true }
             s.isSpotlightOpen -> { closeSpotlight(); true }
@@ -354,7 +396,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Layout Editing (Move, Reorder, Dock, Folders) ---
+    // --- Layout Editing (Move, Reorder, Hide/Restore, Dock, Folders) ---
 
     fun swapItemsOnPage(pageIndex: Int, fromIndex: Int, toIndex: Int) {
         updateLayout { current ->
@@ -371,44 +413,85 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun moveItemBetweenPages(fromPage: Int, itemId: String, toPage: Int) {
+    fun moveAppToNextPage(fromPage: Int, appKey: String) {
         updateLayout { current ->
-            if (fromPage !in current.pages.indices || fromPage == toPage) return@updateLayout current
+            if (fromPage !in current.pages.indices) return@updateLayout current
             val source = current.pages[fromPage].toMutableList()
-            val idx = source.indexOfFirst { it.id == itemId }
+            val idx = source.indexOfFirst { it is HomeItem.AppSlot && it.appKey == appKey }
             if (idx < 0) return@updateLayout current
             val item = source.removeAt(idx)
 
             val pages = current.pages.map { it.toMutableList() }.toMutableList()
             pages[fromPage] = source
+            val toPage = fromPage + 1
             while (pages.size <= toPage) {
                 pages.add(mutableListOf())
             }
             pages[toPage].add(item)
-            current.copy(pages = pages.filterIndexed { index, list -> list.isNotEmpty() || index == 0 })
+            layoutStore.reflowPages(current.copy(pages = pages))
         }
+        dismissContextMenu()
+    }
+
+    fun removeAppFromHome(appKey: String) {
+        updateLayout { current ->
+            val cleanedPages = removeAppFromPages(current.pages, appKey)
+            val cleanedDock = current.dockAppKeys.filter { it != appKey }
+            val hidden = (current.hiddenFromHomeKeys + appKey).distinct()
+            layoutStore.reflowPages(
+                current.copy(
+                    pages = cleanedPages,
+                    dockAppKeys = cleanedDock,
+                    hiddenFromHomeKeys = hidden
+                )
+            )
+        }
+        dismissContextMenu()
+    }
+
+    fun addAppToHome(appKey: String, targetPageIndex: Int = 0) {
+        updateLayout { current ->
+            val cleanedHidden = current.hiddenFromHomeKeys.filter { it != appKey }
+            if (isAppOnHomeScreen(appKey)) {
+                return@updateLayout current.copy(hiddenFromHomeKeys = cleanedHidden)
+            }
+            val pages = current.pages.map { it.toMutableList() }.toMutableList()
+            if (pages.isEmpty()) pages.add(mutableListOf())
+            val pageIdx = targetPageIndex.coerceIn(0, pages.lastIndex)
+            pages[pageIdx].add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
+            layoutStore.reflowPages(
+                current.copy(
+                    pages = pages,
+                    hiddenFromHomeKeys = cleanedHidden
+                )
+            )
+        }
+        dismissContextMenu()
     }
 
     fun toggleDockApp(appKey: String) {
         updateLayout { current ->
+            val cleanedHidden = current.hiddenFromHomeKeys.filter { it != appKey }
             if (appKey in current.dockAppKeys) {
-                // Remove from dock -> move onto Page 0
                 val newDock = current.dockAppKeys.filter { it != appKey }
                 val pages = current.pages.map { it.toMutableList() }.toMutableList()
                 if (pages.isEmpty()) pages.add(mutableListOf())
                 pages[0].add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
-                current.copy(dockAppKeys = newDock, pages = pages)
+                layoutStore.reflowPages(
+                    current.copy(dockAppKeys = newDock, pages = pages, hiddenFromHomeKeys = cleanedHidden)
+                )
             } else {
-                // Remove from pages/folders and add to Dock (if full, push last dock app to page 0)
-                val pages = removeAppFromPages(current.pages, appKey).toMutableList()
+                val pages = removeAppFromPages(current.pages, appKey).map { it.toMutableList() }.toMutableList()
                 val newDock = current.dockAppKeys.toMutableList()
                 if (newDock.size >= 4) {
                     val displaced = newDock.removeAt(newDock.lastIndex)
                     if (pages.isEmpty()) pages.add(mutableListOf())
-                    pages[0] = (pages[0] + HomeItem.AppSlot(UUID.randomUUID().toString(), displaced))
+                    pages[0].add(HomeItem.AppSlot(UUID.randomUUID().toString(), displaced))
                 }
                 newDock.add(appKey)
-                current.copy(dockAppKeys = newDock, pages = pages)
+                layoutStore.reflowPages(
+                    current.copy(dockAppKeys = newDock, pages = pages, hiddenFromHomeKeys = cleanedHidden)
+                )
             }
         }
         dismissContextMenu()
@@ -418,6 +501,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         updateLayout { current ->
             val cleanedPages = removeAppFromPages(current.pages, appKey).map { it.toMutableList() }.toMutableList()
             val cleanedDock = current.dockAppKeys.filter { it != appKey }
+            val cleanedHidden = current.hiddenFromHomeKeys.filter { it != appKey }
             if (cleanedPages.isEmpty()) cleanedPages.add(mutableListOf())
 
             if (targetFolderId != null) {
@@ -441,7 +525,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
             }
-            current.copy(pages = cleanedPages, dockAppKeys = cleanedDock)
+            layoutStore.reflowPages(
+                current.copy(pages = cleanedPages, dockAppKeys = cleanedDock, hiddenFromHomeKeys = cleanedHidden)
+            )
         }
         openFolderPickerForApp(null)
     }
@@ -493,6 +579,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun dissolveFolder(pageIndex: Int, folderId: String) {
+        updateLayout { current ->
+            if (pageIndex !in current.pages.indices) return@updateLayout current
+            val pages = current.pages.map { it.toMutableList() }.toMutableList()
+            val page = pages[pageIndex]
+            val fIdx = page.indexOfFirst { it is HomeItem.FolderSlot && it.id == folderId }
+            if (fIdx < 0) return@updateLayout current
+            val folder = page.removeAt(fIdx) as HomeItem.FolderSlot
+            val unpacked = folder.appKeys.map { HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it) }
+            page.addAll(fIdx, unpacked)
+            layoutStore.reflowPages(current.copy(pages = pages))
+        }
+        closeFolder()
+        dismissFolderContextMenu()
+    }
+
     fun removeAppFromFolder(pageIndex: Int, folderId: String, appKey: String) {
         updateLayout { current ->
             if (pageIndex !in current.pages.indices) return@updateLayout current
@@ -516,7 +618,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             page.add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
-            current.copy(pages = pages)
+            layoutStore.reflowPages(current.copy(pages = pages))
         }
         dismissContextMenu()
     }
@@ -549,14 +651,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 size = size,
                 pageIndex = pageIndex
             )
-            current.copy(widgets = current.widgets + widget)
+            layoutStore.reflowPages(current.copy(widgets = current.widgets + widget))
         }
         setWidgetGalleryOpen(false)
     }
 
     fun removeWidget(widgetId: String) {
         updateLayout { current ->
-            current.copy(widgets = current.widgets.filter { it.id != widgetId })
+            layoutStore.reflowPages(current.copy(widgets = current.widgets.filter { it.id != widgetId }))
         }
     }
 
@@ -575,7 +677,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         updateLayout { current ->
-            current.copy(settings = transform(current.settings))
+            val updated = current.copy(settings = transform(current.settings))
+            if (updated.settings.columns != current.settings.columns) {
+                layoutStore.reflowPages(updated)
+            } else {
+                updated
+            }
         }
     }
 
@@ -588,7 +695,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 layout = defaultLayout,
                 isSettingsOpen = false,
                 isJiggleMode = false,
-                openFolder = null
+                openFolder = null,
+                contextMenuTarget = null,
+                folderMenuTarget = null
             )
         }
         schedulePersist(defaultLayout)

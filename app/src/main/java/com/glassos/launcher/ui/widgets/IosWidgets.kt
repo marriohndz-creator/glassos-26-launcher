@@ -71,7 +71,7 @@ fun IosWidgetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val widgetHeight = 148.dp
+    val widgetHeight = 152.dp
 
     Box(modifier = modifier.height(widgetHeight)) {
         LiquidGlassSurface(
@@ -82,7 +82,7 @@ fun IosWidgetCard(
                     indication = null,
                     onClick = onClick
                 ),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             intensity = (glassIntensity + 0.14f).coerceAtMost(1f),
             elevation = 10.dp
         ) {
@@ -135,7 +135,7 @@ private fun SmartStackWidgetContent(snapshot: SystemSnapshot) {
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -148,20 +148,24 @@ private fun SmartStackWidgetContent(snapshot: SystemSnapshot) {
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.1.sp
+                letterSpacing = 1.1.sp,
+                maxLines = 1
             )
             Text(
                 text = timeText,
                 color = Color.White,
-                fontSize = 44.sp,
+                fontSize = 42.sp,
                 fontWeight = FontWeight.Light,
-                letterSpacing = (-1.5).sp
+                letterSpacing = (-1.5).sp,
+                maxLines = 1
             )
             Text(
                 text = dateText,
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

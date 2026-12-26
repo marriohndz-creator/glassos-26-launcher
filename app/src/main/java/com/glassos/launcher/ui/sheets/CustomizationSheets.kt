@@ -69,11 +69,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glassos.launcher.BuildConfig
-import com.glassos.launcher.data.AnimFeelPreset
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.IconStyle
-import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.data.LauncherSettings
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.AppUpdater
@@ -281,39 +279,6 @@ fun CustomizeLauncherOverlay(
                         )
                     }
 
-                    // 2b. App Launch Animation Mode (Liquid Glass Morph vs iLauncher Native)
-                    SectionLabel("ANIMACIÓN AL ABRIR Y CERRAR APPS")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        LaunchAnimMode.entries.forEach { mode ->
-                            ToggleChip(
-                                label = mode.label,
-                                selected = settings.launchAnimMode == mode,
-                                onClick = { onUpdateSettings { it.copy(launchAnimMode = mode) } },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    if (settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP) {
-                        SectionLabel("VELOCIDAD Y SENSACIÓN")
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AnimFeelPreset.entries.forEach { preset ->
-                                ToggleChip(
-                                    label = preset.label,
-                                    selected = settings.animFeelPreset == preset,
-                                    onClick = { onUpdateSettings { it.copy(animFeelPreset = preset) } },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
                     // 3. Liquid Glass Intensity Slider
                     Column {
                         Row(
@@ -362,6 +327,11 @@ fun CustomizeLauncherOverlay(
                         title = "Píldora «Buscar» sobre el Dock",
                         checked = settings.showSearchPill,
                         onCheckedChange = { onUpdateSettings { s -> s.copy(showSearchPill = it) } }
+                    )
+                    SettingSwitchRow(
+                        title = "Bajar notificaciones deslizando a la derecha",
+                        checked = settings.rightSwipeNotifications,
+                        onCheckedChange = { onUpdateSettings { s -> s.copy(rightSwipeNotifications = it) } }
                     )
                     SettingSwitchRow(
                         title = "Vibración háptica iOS",

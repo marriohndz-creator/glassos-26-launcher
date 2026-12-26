@@ -50,36 +50,29 @@ class AppRepository(private val context: Context) {
     }
 
     /**
-     * Launches an app using the proven iLauncher / Android Activity technique:
-     * foreground Activity.startActivity + ActivityOptions.makeScaleUpAnimation anchored
-     * to the tapped icon's exact rootView bounds so the incoming app window grows directly
-     * out of the icon on Pixel (Android 12-16).
+     * Launches an app directly using foreground Activity.startActivity + Android's native
+     * ActivityOptions.makeClipRevealAnimation anchored to the tapped icon's exact root bounds.
+     * Zero artificial delay, zero fake overlay curtains, zero flicker.
      */
     fun launchApp(
         app: AppInfo,
         launcherContext: Context = context,
         sourceView: View? = null,
-        rootBounds: Rect? = null,
-        useFadeHandoff: Boolean = false
+        rootBounds: Rect? = null
     ): Boolean {
         val component = ComponentName(app.packageName, app.activityName)
         val launchIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             this.component = component
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            if (rootBounds != null) {
+                sourceBounds = rootBounds
+            }
         }
 
         val optionsBundle = when {
-            useFadeHandoff -> {
-                // Seamless cross-fade + micro-bloom over our stationary frosted morph card (zero black cut!)
-                ActivityOptions.makeCustomAnimation(
-                    launcherContext,
-                    com.glassos.launcher.R.anim.app_enter_handoff,
-                    com.glassos.launcher.R.anim.launcher_hold_exit
-                ).toBundle()
-            }
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
-                ActivityOptions.makeScaleUpAnimation(
+                ActivityOptions.makeClipRevealAnimation(
                     sourceView,
                     rootBounds.left.coerceAtLeast(0),
                     rootBounds.top.coerceAtLeast(0),
@@ -88,7 +81,7 @@ class AppRepository(private val context: Context) {
                 ).toBundle()
             }
             sourceView != null -> {
-                ActivityOptions.makeScaleUpAnimation(
+                ActivityOptions.makeClipRevealAnimation(
                     sourceView,
                     sourceView.width / 2,
                     sourceView.height / 2,

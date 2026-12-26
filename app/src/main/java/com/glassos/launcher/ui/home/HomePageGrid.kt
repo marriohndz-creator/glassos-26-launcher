@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -31,13 +32,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.glassos.launcher.data.AppInfo
-import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.HomeWidgetItem
 import com.glassos.launcher.data.IconCache
@@ -63,11 +63,12 @@ fun HomePageGrid(
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     onLongPressApp: (AppInfo, Rect?) -> Unit,
     onOpenFolder: (String, Rect?) -> Unit,
+    onLongPressFolder: (HomeItem.FolderSlot, Rect?) -> Unit,
     onLongPressEmpty: () -> Unit,
     onTapEmptyInJiggle: () -> Unit,
     onSwapItems: (fromIdx: Int, toIdx: Int) -> Unit,
     onMergeIntoFolder: (draggedIdx: Int, targetIdx: Int) -> Unit,
-    onRemoveAppInJiggle: (AppInfo) -> Unit,
+    onRemoveAppInJiggle: (AppInfo, Rect?) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onWidgetClick: (HomeWidgetItem) -> Unit,
     onDraggingStateChange: (Boolean) -> Unit,
@@ -77,13 +78,13 @@ fun HomePageGrid(
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val columns = settings.columns.coerceIn(4, 5)
     val iconSize = when {
-        settings.largeIcons -> 66.dp
-        columns == 5 -> 54.dp
-        else -> 62.dp
+        settings.largeIcons -> 64.dp
+        columns == 5 -> 52.dp
+        else -> 58.dp
     }
     val showLabels = settings.showLabels && !settings.largeIcons
 
-    // Drag state for Jiggle Mode reordering & folder creation
+    // Drag state for Jiggle Mode reordering & folder creation (uses exact root coordinates!)
     var draggedIndex by remember(pageIndex, isJiggleMode) { mutableIntStateOf(-1) }
     var dragOffset by remember(pageIndex, isJiggleMode) { mutableStateOf(Offset.Zero) }
     var hoverTargetIndex by remember(pageIndex, isJiggleMode) { mutableIntStateOf(-1) }
@@ -105,8 +106,9 @@ fun HomePageGrid(
                     onLongPressEmpty()
                 }
             )
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 126.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. iOS 26 Liquid Glass Widgets Section
         if (widgets.isNotEmpty()) {
@@ -120,11 +122,11 @@ fun HomePageGrid(
             )
         }
 
-        // 2. App & Folder Grid (structured in rows so drag coordinates map cleanly to slot bounds)
+        // 2. App & Folder Grid (structured in rows with exact boundsInRoot hit testing)
         val rows = items.chunked(columns)
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(if (showLabels) 14.dp else 18.dp)
         ) {
             rows.forEachIndexed { rowIdx, rowItems ->
                 Row(
@@ -176,7 +178,7 @@ fun HomePageGrid(
                                                 val targetRect = slotBounds[target]
                                                 val center = if (startRect != null) startRect.center + dragOffset else null
                                                 val isCenterDrop = center != null && targetRect != null &&
-                                                    (center - targetRect.center).getDistance() < targetRect.width * 0.28f
+                                                    (center - targetRect.center).getDistance() < targetRect.width * 0.30f
 
                                                 if (isCenterDrop && item is HomeItem.AppSlot) {
                                                     onMergeIntoFolder(flatIndex, target)
@@ -204,27 +206,21 @@ fun HomePageGrid(
                                     .weight(1f)
                                     .zIndex(if (isDragged) 20f else 0f)
                                     .onGloballyPositioned { coords ->
-                                        // Track position relative to root grid layout
-                                        val parentPos = coords.boundsInParent()
-                                        // Use row index to compute consistent grid coordinates
-                                        val rowTop = rowIdx * (parentPos.height + 36f)
-                                        slotBounds[flatIndex] = androidx.compose.ui.geometry.Rect(
-                                            left = parentPos.left,
-                                            top = rowTop,
-                                            right = parentPos.right,
-                                            bottom = rowTop + parentPos.height
-                                        )
+                                        // Record true root bounds ONLY when resting so dragOffset never shifts its own anchor
+                                        if (!isDragged) {
+                                            slotBounds[flatIndex] = coords.boundsInRoot()
+                                        }
                                     }
                                     .graphicsLayer {
                                         if (isDragged) {
                                             translationX = dragOffset.x
                                             translationY = dragOffset.y
-                                            scaleX = 1.12f
-                                            scaleY = 1.12f
+                                            scaleX = 1.10f
+                                            scaleY = 1.10f
                                             alpha = 0.94f
                                         } else if (isHovered) {
-                                            scaleX = 1.08f
-                                            scaleY = 1.08f
+                                            scaleX = 1.07f
+                                            scaleY = 1.07f
                                         }
                                     }
                                     .then(
@@ -232,12 +228,12 @@ fun HomePageGrid(
                                             Modifier
                                                 .background(
                                                     Color.White.copy(alpha = 0.16f),
-                                                    RoundedCornerShape(22.dp)
+                                                    RoundedCornerShape(20.dp)
                                                 )
                                                 .border(
                                                     1.dp,
                                                     Color.White.copy(alpha = 0.45f),
-                                                    RoundedCornerShape(22.dp)
+                                                    RoundedCornerShape(20.dp)
                                                 )
                                         } else Modifier
                                     )
@@ -267,7 +263,7 @@ fun HomePageGrid(
                                                 },
                                                 onLongClick = { rect -> onLongPressApp(app, rect) },
                                                 onRemoveInJiggle = if (isJiggleMode) {
-                                                    { onRemoveAppInJiggle(app) }
+                                                    { rect -> onRemoveAppInJiggle(app, rect) }
                                                 } else null
                                             )
                                         }
@@ -293,7 +289,7 @@ fun HomePageGrid(
                                             isJiggleMode = isJiggleMode,
                                             enableHaptics = settings.enableHaptics,
                                             onClick = { rect -> onOpenFolder(item.id, rect) },
-                                            onLongClick = onLongPressEmpty
+                                            onLongClick = { rect -> onLongPressFolder(item, rect) }
                                         )
                                     }
                                 }
@@ -305,8 +301,6 @@ fun HomePageGrid(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 

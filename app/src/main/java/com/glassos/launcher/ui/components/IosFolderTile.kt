@@ -85,13 +85,13 @@ fun IosFolderTile(
     iconStyle: IconStyle,
     tintColor: Color,
     glassIntensity: Float,
-    iconSize: Dp = 62.dp,
+    iconSize: Dp = 58.dp,
     showLabel: Boolean = true,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
     enableHaptics: Boolean = true,
     onClick: (Rect?) -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (Rect?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -146,13 +146,13 @@ fun IosFolderTile(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
-                    onLongClick()
+                    onLongClick(windowRect)
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(iconSize + 8.dp),
+            modifier = Modifier.size(iconSize),
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(
@@ -166,11 +166,11 @@ fun IosFolderTile(
                 intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
                 elevation = 8.dp
             ) {
-                val miniSize = (iconSize - 18.dp) / 3f
+                val miniSize = (iconSize - 17.dp) / 3f
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp),
+                        .padding(5.5.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -207,7 +207,7 @@ fun IosFolderTile(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-1).dp, y = 0.dp)
+                        .offset(x = 5.dp, y = (-5).dp)
                         .shadow(4.dp, CircleShape)
                         .background(GlassPalette.BadgeRed, CircleShape)
                         .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
@@ -227,7 +227,7 @@ fun IosFolderTile(
         }
 
         if (showLabel) {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = folder.name,
                 color = Color.White,
@@ -244,7 +244,7 @@ fun IosFolderTile(
                     )
                 ),
                 modifier = Modifier
-                    .widthIn(max = iconSize + 14.dp)
+                    .widthIn(max = iconSize + 24.dp)
                     .padding(horizontal = 2.dp)
             )
         }

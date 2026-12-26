@@ -90,24 +90,6 @@ enum class IconStyle(val label: String) {
 }
 
 @Serializable
-enum class LaunchAnimMode(val label: String) {
-    GLASS_POPUP("Pop-up Cristal 26"),
-    ILAUNCHER_NATIVE("Nativa iLauncher")
-}
-
-@Serializable
-enum class AnimFeelPreset(
-    val label: String,
-    val openDurationMs: Int,
-    val launchTriggerProgress: Float,
-    val returnDurationMs: Int
-) {
-    FAST("Rápida", 280, 0.76f, 300),
-    IOS_BALANCED("iOS 26", 360, 0.79f, 380),
-    SMOOTH("Suave", 460, 0.82f, 480)
-}
-
-@Serializable
 @Immutable
 data class LauncherSettings(
     val iconStyle: IconStyle = IconStyle.LIQUID_GLASS,
@@ -121,8 +103,7 @@ data class LauncherSettings(
     val enableHaptics: Boolean = true,
     val useIos26IconPack: Boolean = true,
     val useBuiltInIosWallpaper: Boolean = false,
-    val launchAnimMode: LaunchAnimMode = LaunchAnimMode.GLASS_POPUP,
-    val animFeelPreset: AnimFeelPreset = AnimFeelPreset.IOS_BALANCED
+    val rightSwipeNotifications: Boolean = true
 )
 
 @Serializable
@@ -131,6 +112,7 @@ data class PersistedLayout(
     val pages: List<List<HomeItem>> = emptyList(),
     val dockAppKeys: List<String> = emptyList(),
     val widgets: List<HomeWidgetItem> = emptyList(),
+    val hiddenFromHomeKeys: List<String> = emptyList(),
     val recentLaunchedKeys: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val settings: LauncherSettings = LauncherSettings()

@@ -1,9 +1,12 @@
 package com.glassos.launcher.ui
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -52,13 +55,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -76,12 +77,9 @@ import com.glassos.launcher.R
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
-import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.system.rememberSystemSnapshot
-import com.glassos.launcher.ui.components.AppLaunchPopOverlay
-import com.glassos.launcher.ui.components.AppMorphProgressState
-import com.glassos.launcher.ui.components.AppReturnPopOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
+import com.glassos.launcher.ui.components.FolderContextMenuOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
 import com.glassos.launcher.ui.components.LandingIconEvent
 import com.glassos.launcher.ui.components.LiquidGlassDockArea
@@ -106,6 +104,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+
+@SuppressLint("WrongConstant")
+private fun expandSystemNotificationsPanel(context: Context) {
+    runCatching {
+        val statusBarService = context.getSystemService("statusbar") ?: return
+        val statusBarManager = Class.forName("android.app.StatusBarManager")
+        val expand = statusBarManager.getMethod("expandNotificationsPanel")
+        expand.invoke(statusBarService)
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -145,7 +153,7 @@ fun LauncherScreen(
         snapPositionalThreshold = 0.22f,
         snapAnimationSpec = spring(
             dampingRatio = 0.86f,
-            stiffness = 260f
+            stiffness = 280f
         )
     )
 
@@ -154,29 +162,20 @@ fun LauncherScreen(
     // Live root-coordinate registry of all Home & Dock icons
     val iconBoundsRegistry = remember { mutableMapOf<String, Rect>() }
 
-    // --- Unified iOS 26 Morph Launch (Zero-Recomposition GPU Path) + Optional Native Mode ---
+    // Clean native app launch & organic SpringBoard return settle (ZERO fake overlay curtains, ZERO flicker!)
     var outgoingAppKey by remember { mutableStateOf<String?>(null) }
-    var launchingApp by remember { mutableStateOf<AppInfo?>(null) }
-    var launchingBounds by remember { mutableStateOf<Rect?>(null) }
-    var launchTriggerId by remember { mutableIntStateOf(0) }
-
     var lastLaunchedApp by remember { mutableStateOf<AppInfo?>(null) }
-    var lastLaunchedBounds by remember { mutableStateOf<Rect?>(null) }
     var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
     var landingTriggerId by remember { mutableIntStateOf(0) }
-    var dockBounceTriggerId by remember { mutableIntStateOf(0) }
-    var isReturnOverlayActive by remember { mutableStateOf(false) }
+    val springboardReturnScale = remember { Animatable(1f) }
 
-    // Read ONLY inside Layout / GraphicsLayer / Draw phases -> ZERO recompositions at 120Hz!
-    val morphState = remember { AppMorphProgressState() }
-    val currentLaunchMode by rememberUpdatedState(settings.launchAnimMode)
-
-    // Synced pop-up progress for Folders, Haptic Touch, and App Library Categories
+    // Synced pop-up progress for native in-launcher overlays (Folders, Haptic Touch, Categories)
     var folderPopProgress by remember { mutableFloatStateOf(0f) }
     var menuPopProgress by remember { mutableFloatStateOf(0f) }
+    var folderMenuPopProgress by remember { mutableFloatStateOf(0f) }
     var categoryPopProgress by remember { mutableFloatStateOf(0f) }
-    val maxPopProgress = maxOf(folderPopProgress, menuPopProgress, categoryPopProgress)
+    val maxPopProgress = maxOf(folderPopProgress, menuPopProgress, folderMenuPopProgress, categoryPopProgress)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -185,20 +184,26 @@ fun LauncherScreen(
                     if (awaitingReturn) {
                         wentBackgroundAfterLaunch = true
                     }
-                    launchingApp = null
-                    isReturnOverlayActive = false
-                    morphState.openProgress = 0f
-                    morphState.returnProgress = 0f
+                    outgoingAppKey = null
+                    scope.launch { springboardReturnScale.snapTo(1f) }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     outgoingAppKey = null
                     if (wentBackgroundAfterLaunch && lastLaunchedApp != null) {
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
-                        if (currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
-                            isReturnOverlayActive = true
-                        }
                         landingTriggerId++
+                        // Subtle, organic SpringBoard settle synchronized with Pixel's system close
+                        scope.launch {
+                            springboardReturnScale.snapTo(1.045f)
+                            springboardReturnScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.84f,
+                                    stiffness = 260f
+                                )
+                            )
+                        }
                     }
                 }
                 else -> Unit
@@ -208,7 +213,7 @@ fun LauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Direct 1:1 vertical Spotlight pull-down (zero conflict since Home pages don't scroll vertically!)
+    // Direct 1:1 vertical Spotlight pull-down (plus optional right-edge notification shade pull)
     var spotlightPullPx by remember { mutableFloatStateOf(0f) }
     val pullThresholdPx = with(density) { 44.dp.toPx() }
     val pullProgress = (spotlightPullPx / pullThresholdPx).coerceIn(0f, 1f)
@@ -217,6 +222,7 @@ fun LauncherScreen(
         state.openFolder != null ||
         state.openCategoryLibrary != null ||
         state.contextMenuTarget != null ||
+        state.folderMenuTarget != null ||
         state.isWidgetGalleryOpen ||
         state.isSettingsOpen ||
         state.folderPickerAppKey != null ||
@@ -252,13 +258,11 @@ fun LauncherScreen(
         }
     }
 
-    // Hardware blur ONLY for persistent/interactive overlays (Folders, Spotlight, Settings, Haptic Touch).
-    // Fast app open/close morph uses pure GPU spatial zoom + depth dim instead of 120Hz RenderEffect blur churn!
+    // Hardware blur strictly for persistent in-launcher overlays (0dp at idle = 0% battery drain!)
     val targetBlur = when {
-        hasNonPopOverlay -> 22.dp
-        outgoingAppKey != null -> 16.dp
-        maxPopProgress > 0.02f -> (maxPopProgress * 22f).dp
-        pullProgress > 0.03f -> (pullProgress * 18f).dp
+        hasNonPopOverlay -> 20.dp
+        maxPopProgress > 0.02f -> (maxPopProgress * 20f).dp
+        pullProgress > 0.03f -> (pullProgress * 16f).dp
         else -> 0.dp
     }
     val animatedBlur by animateDpAsState(
@@ -268,18 +272,19 @@ fun LauncherScreen(
     )
 
     val outgoingHomeScale by animateFloatAsState(
-        targetValue = if (outgoingAppKey != null) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f),
+        targetValue = if (outgoingAppKey != null) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
         label = "outgoingHomeScale"
     )
 
     val overlayHomeScale = when {
         state.isSpotlightOpen -> 0.95f
-        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.08f)
+        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.07f)
         pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
         else -> outgoingHomeScale
     }
 
+    // Smooth Dock visibility synced to pager offset into App Library (zero 148dp layout jump!)
     val dockVisibility by animateFloatAsState(
         targetValue = if (isAppLibraryPage) 0f else 1f,
         animationSpec = IosMotion.snappy(),
@@ -294,58 +299,24 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    // Native mode plays elastic catch bounce on ON_RESUME; Glass Morph mode plays crisp dock micro-settle on arrival
-    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId, dockBounceTriggerId, settings.launchAnimMode) {
+    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId) {
         val app = lastLaunchedApp
-        when {
-            app == null -> null
-            settings.launchAnimMode == LaunchAnimMode.ILAUNCHER_NATIVE && landingTriggerId > 0 ->
-                LandingIconEvent(app.key, landingTriggerId, subtleDockBounce = false)
-            settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP && dockBounceTriggerId > 0 ->
-                LandingIconEvent(app.key, dockBounceTriggerId, subtleDockBounce = true)
-            else -> null
-        }
+        if (app != null && landingTriggerId > 0) {
+            LandingIconEvent(app.key, landingTriggerId)
+        } else null
     }
 
-    // Hide the grid icon cleanly while its unified morph card is lifting off OR returning into that slot
-    val hiddenMorphIconKey = when {
-        launchingApp != null -> launchingApp?.key
-        isReturnOverlayActive -> lastLaunchedApp?.key
-        else -> null
-    }
-
+    // Instant native launch from icon bounds using ActivityOptions.makeClipRevealAnimation
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
         val resolved = rect ?: iconBoundsRegistry[app.key]
         lastLaunchedApp = app
-        lastLaunchedBounds = resolved
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
-        isReturnOverlayActive = false
-
-        when (settings.launchAnimMode) {
-            LaunchAnimMode.ILAUNCHER_NATIVE -> {
-                outgoingAppKey = app.key
-                viewModel.launchApp(app, activityContext, view, resolved, useFadeHandoff = false)
-                scope.launch {
-                    delay(700)
-                    if (!wentBackgroundAfterLaunch) outgoingAppKey = null
-                }
-            }
-            LaunchAnimMode.GLASS_POPUP -> {
-                if (launchingApp == null) {
-                    launchingApp = app
-                    launchingBounds = resolved
-                    launchTriggerId++
-                }
-            }
-        }
-    }
-
-    val activeSpatialAnchor = remember(launchingApp, launchingBounds, lastLaunchedApp, lastLaunchedBounds) {
-        if (launchingApp != null) {
-            launchingBounds
-        } else {
-            lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
+        outgoingAppKey = app.key
+        viewModel.launchApp(app, activityContext, view, resolved)
+        scope.launch {
+            delay(500)
+            if (!wentBackgroundAfterLaunch) outgoingAppKey = null
         }
     }
 
@@ -354,7 +325,7 @@ fun LauncherScreen(
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
-        LocalLaunchingIconKey provides hiddenMorphIconKey,
+        LocalLaunchingIconKey provides null,
         LocalOutgoingIconKey provides outgoingAppKey,
         LocalOverscrollConfiguration provides null
     ) {
@@ -366,299 +337,314 @@ fun LauncherScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val mp = morphState.activeProgress
-                            val ws = 1f + (mp * 0.04f)
-                            scaleX = ws
-                            scaleY = ws
-                        }
                         .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
                 )
             }
 
-            // --- MAIN HOME + APP LIBRARY LAYER ---
-            Column(
+            // --- MAIN HOME + APP LIBRARY LAYER (Full height so Dock overlay NEVER causes layout jump!) ---
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .graphicsLayer {
-                        val mp = morphState.activeProgress
-                        val finalScale = if (mp > 0.001f) {
-                            // Smooth iOS SpringBoard spatial zoom radiating gently around the icon (zero flicker!)
-                            1f + (mp * 0.065f)
-                        } else {
-                            overlayHomeScale
-                        }
-                        if (mp > 0.001f && activeSpatialAnchor != null && size.width > 0f && size.height > 0f) {
-                            val iconFracX = (activeSpatialAnchor.exactCenterX() / size.width).coerceIn(0.05f, 0.95f)
-                            val iconFracY = (activeSpatialAnchor.exactCenterY() / size.height).coerceIn(0.05f, 0.95f)
-                            transformOrigin = TransformOrigin(
-                                pivotFractionX = 0.5f + (iconFracX - 0.5f) * 0.32f,
-                                pivotFractionY = 0.5f + (iconFracY - 0.5f) * 0.32f
-                            )
-                        } else {
-                            transformOrigin = TransformOrigin.Center
-                        }
-                        scaleX = finalScale
-                        scaleY = finalScale
-                        translationY = spotlightPullPx * 0.34f
+                        val combinedScale = overlayHomeScale * springboardReturnScale.value
+                        scaleX = combinedScale
+                        scaleY = combinedScale
+                        translationY = spotlightPullPx * 0.32f
                     }
                     .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
-                    .pointerInput(hasBlockingOverlay, state.isJiggleMode, isAppLibraryPage, settings.enableHaptics) {
-                        if (!hasBlockingOverlay && !state.isJiggleMode && !isAppLibraryPage) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    val shouldOpen = spotlightPullPx >= pullThresholdPx
-                                    spotlightPullPx = 0f
-                                    if (shouldOpen) {
-                                        if (settings.enableHaptics) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .pointerInput(
+                            hasBlockingOverlay,
+                            state.isJiggleMode,
+                            isAppLibraryPage,
+                            settings.enableHaptics,
+                            settings.rightSwipeNotifications
+                        ) {
+                            if (!hasBlockingOverlay && !state.isJiggleMode && !isAppLibraryPage) {
+                                var isNotificationSwipe = false
+                                var notifTriggered = false
+                                detectVerticalDragGestures(
+                                    onDragStart = { startOffset ->
+                                        isNotificationSwipe = settings.rightSwipeNotifications &&
+                                            startOffset.x > size.width * 0.68f
+                                        notifTriggered = false
+                                    },
+                                    onDragEnd = {
+                                        if (!isNotificationSwipe) {
+                                            val shouldOpen = spotlightPullPx >= pullThresholdPx
+                                            spotlightPullPx = 0f
+                                            if (shouldOpen) {
+                                                if (settings.enableHaptics) {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                }
+                                                viewModel.openSpotlight()
+                                            }
                                         }
-                                        viewModel.openSpotlight()
+                                        isNotificationSwipe = false
+                                        notifTriggered = false
+                                    },
+                                    onDragCancel = {
+                                        spotlightPullPx = 0f
+                                        isNotificationSwipe = false
+                                        notifTriggered = false
+                                    },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        if (isNotificationSwipe) {
+                                            if (!notifTriggered && dragAmount > 14f) {
+                                                notifTriggered = true
+                                                if (settings.enableHaptics) {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                }
+                                                expandSystemNotificationsPanel(activityContext)
+                                            }
+                                        } else if (dragAmount > 0f || spotlightPullPx > 0f) {
+                                            spotlightPullPx = (spotlightPullPx + dragAmount * 0.72f)
+                                                .coerceIn(0f, pullThresholdPx * 1.7f)
+                                        }
                                     }
+                                )
+                            }
+                        }
+                ) {
+                    // Peeking Liquid Glass Spotlight bar while pulling down
+                    if (pullProgress > 0.06f && !state.isSpotlightOpen) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 6.dp)
+                                .graphicsLayer {
+                                    alpha = pullProgress
+                                    scaleX = 0.86f + 0.14f * pullProgress
+                                    scaleY = 0.86f + 0.14f * pullProgress
                                 },
-                                onDragCancel = { spotlightPullPx = 0f },
-                                onVerticalDrag = { _, dragAmount ->
-                                    if (dragAmount > 0f || spotlightPullPx > 0f) {
-                                        spotlightPullPx = (spotlightPullPx + dragAmount * 0.72f)
-                                            .coerceIn(0f, pullThresholdPx * 1.7f)
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LiquidGlassSurface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                intensity = 0.74f,
+                                darkBackdrop = true
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (pullProgress >= 0.92f) "Suelta para abrir Spotlight" else "Desliza para buscar…",
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Top Jiggle Mode Liquid Glass Bar
+                    AnimatedVisibility(
+                        visible = state.isJiggleMode,
+                        enter = fadeIn(IosMotion.snappy()) + slideInVertically(initialOffsetY = { -it }),
+                        exit = fadeOut() + slideOutVertically(targetOffsetY = { -it })
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LiquidGlassSurface(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clickable { viewModel.setWidgetGalleryOpen(true) },
+                                    shape = CircleShape,
+                                    intensity = 0.72f
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Widget",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
+
+                                LiquidGlassSurface(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clickable { viewModel.setSettingsOpen(true) },
+                                    shape = CircleShape,
+                                    intensity = 0.72f
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Palette,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "Cristal 26",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            LiquidGlassSurface(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clickable { viewModel.setJiggleMode(false) },
+                                shape = CircleShape,
+                                intensity = 0.78f
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Listo",
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 120Hz Zero-Recomposition Horizontal Pager
+                    HorizontalPager(
+                        state = pagerState,
+                        flingBehavior = iosFlingBehavior,
+                        userScrollEnabled = !isDraggingItem && !hasBlockingOverlay,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) { page ->
+                        val pageModifier = Modifier.graphicsLayer {
+                            val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                            val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
+                            val scale = 1f - (absOffset * 0.032f)
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 1f - (absOffset * 0.12f)
+                            translationX = signedOffset * -16f
+                        }
+
+                        if (page < homePageCount) {
+                            val pageItems = state.layout.pages.getOrElse(page) { emptyList() }
+                            val pageWidgets = remember(state.layout.widgets, page) {
+                                state.layout.widgets.filter { it.pageIndex == page }
+                            }
+                            HomePageGrid(
+                                pageIndex = page,
+                                items = pageItems,
+                                widgets = pageWidgets,
+                                appsByKey = state.appsByKey,
+                                badgesByPackage = state.badgesByPackage,
+                                snapshot = snapshot,
+                                iconCache = viewModel.iconCache,
+                                settings = settings,
+                                isJiggleMode = state.isJiggleMode,
+                                onLaunchApp = launchFromIcon,
+                                onLongPressApp = { app, rect ->
+                                    viewModel.showContextMenu(
+                                        app = app,
+                                        pageIndex = page,
+                                        folderId = null,
+                                        isInDock = false,
+                                        sourceBounds = rect
+                                    )
+                                },
+                                onOpenFolder = { folderId, rect -> viewModel.openFolder(page, folderId, rect) },
+                                onLongPressFolder = { folder, rect ->
+                                    viewModel.showFolderContextMenu(page, folder, rect)
+                                },
+                                onLongPressEmpty = { viewModel.setJiggleMode(!state.isJiggleMode) },
+                                onTapEmptyInJiggle = { viewModel.setJiggleMode(false) },
+                                onSwapItems = { from, to -> viewModel.swapItemsOnPage(page, from, to) },
+                                onMergeIntoFolder = { dragged, target -> viewModel.mergeAppsIntoFolder(page, dragged, target) },
+                                onRemoveAppInJiggle = { app, rect ->
+                                    viewModel.showContextMenu(app, page, null, isInDock = false, sourceBounds = rect)
+                                },
+                                onRemoveWidget = { widgetId -> viewModel.removeWidget(widgetId) },
+                                onWidgetClick = { widget ->
+                                    if (state.isJiggleMode) return@HomePageGrid
+                                    when (widget.type) {
+                                        BuiltInWidgetType.NOTE -> viewModel.setEditingNoteWidget(widget.id)
+                                        BuiltInWidgetType.SMART_STACK -> viewModel.openSpotlight()
+                                        BuiltInWidgetType.CLOCK -> {
+                                            state.allApps.firstOrNull { it.packageName.contains("clock", ignoreCase = true) }
+                                                ?.let { launchFromIcon(it, null) }
+                                        }
+                                        BuiltInWidgetType.CALENDAR -> {
+                                            state.allApps.firstOrNull { it.packageName.contains("calendar", ignoreCase = true) }
+                                                ?.let { launchFromIcon(it, null) }
+                                        }
+                                        BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
+                                    }
+                                },
+                                onDraggingStateChange = { dragging -> isDraggingItem = dragging },
+                                modifier = pageModifier
+                            )
+                        } else {
+                            AppLibraryPage(
+                                categorizedApps = state.categorizedApps,
+                                allApps = state.allApps,
+                                iconCache = viewModel.iconCache,
+                                iconStyle = settings.iconStyle,
+                                tintColor = tintColor,
+                                glassIntensity = settings.glassIntensity,
+                                badgesByPackage = state.badgesByPackage,
+                                enableBadges = settings.enableBadges,
+                                enableHaptics = settings.enableHaptics,
+                                onLaunchApp = launchFromIcon,
+                                onLongPressApp = { app, rect ->
+                                    viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+                                },
+                                onExpandCategory = { cat, rect -> viewModel.openLibraryCategory(cat, rect) },
+                                modifier = pageModifier
                             )
                         }
                     }
-            ) {
-                // Peeking Liquid Glass Spotlight bar while pulling down
-                if (pullProgress > 0.06f && !state.isSpotlightOpen) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 6.dp)
-                            .graphicsLayer {
-                                alpha = pullProgress
-                                scaleX = 0.84f + 0.16f * pullProgress
-                                scaleY = 0.84f + 0.16f * pullProgress
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LiquidGlassSurface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                            shape = RoundedCornerShape(21.dp),
-                            intensity = 0.74f,
-                            darkBackdrop = true
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.88f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (pullProgress >= 0.92f) "Suelta para abrir Spotlight" else "Desliza para buscar…",
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
                 }
 
-                // Top Jiggle Mode Liquid Glass Bar
-                AnimatedVisibility(
-                    visible = state.isJiggleMode,
-                    enter = fadeIn(IosMotion.snappy()) + slideInVertically(initialOffsetY = { -it }),
-                    exit = fadeOut() + slideOutVertically(targetOffsetY = { -it })
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LiquidGlassSurface(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clickable { viewModel.setWidgetGalleryOpen(true) },
-                                shape = CircleShape,
-                                intensity = 0.72f
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Widget",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-
-                            LiquidGlassSurface(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clickable { viewModel.setSettingsOpen(true) },
-                                shape = CircleShape,
-                                intensity = 0.72f
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Palette,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Cristal 26",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-
-                        LiquidGlassSurface(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clickable { viewModel.setJiggleMode(false) },
-                            shape = CircleShape,
-                            intensity = 0.78f
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Listo",
-                                    color = Color.White,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 120Hz Zero-Recomposition Horizontal Pager
-                HorizontalPager(
-                    state = pagerState,
-                    flingBehavior = iosFlingBehavior,
-                    userScrollEnabled = !isDraggingItem && !hasBlockingOverlay,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                ) { page ->
-                    val pageModifier = Modifier.graphicsLayer {
-                        val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                        val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
-                        val scale = 1f - (absOffset * 0.036f)
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = 1f - (absOffset * 0.14f)
-                        translationX = signedOffset * -18f
-                    }
-
-                    if (page < homePageCount) {
-                        val pageItems = state.layout.pages.getOrElse(page) { emptyList() }
-                        val pageWidgets = remember(state.layout.widgets, page) {
-                            state.layout.widgets.filter { it.pageIndex == page }
-                        }
-                        HomePageGrid(
-                            pageIndex = page,
-                            items = pageItems,
-                            widgets = pageWidgets,
-                            appsByKey = state.appsByKey,
-                            badgesByPackage = state.badgesByPackage,
-                            snapshot = snapshot,
-                            iconCache = viewModel.iconCache,
-                            settings = settings,
-                            isJiggleMode = state.isJiggleMode,
-                            onLaunchApp = launchFromIcon,
-                            onLongPressApp = { app, rect ->
-                                viewModel.showContextMenu(
-                                    app = app,
-                                    pageIndex = page,
-                                    folderId = null,
-                                    isInDock = false,
-                                    sourceBounds = rect
-                                )
-                            },
-                            onOpenFolder = { folderId, rect -> viewModel.openFolder(page, folderId, rect) },
-                            onLongPressEmpty = { viewModel.setJiggleMode(!state.isJiggleMode) },
-                            onTapEmptyInJiggle = { viewModel.setJiggleMode(false) },
-                            onSwapItems = { from, to -> viewModel.swapItemsOnPage(page, from, to) },
-                            onMergeIntoFolder = { dragged, target -> viewModel.mergeAppsIntoFolder(page, dragged, target) },
-                            onRemoveAppInJiggle = { app ->
-                                viewModel.showContextMenu(app, page, null, isInDock = false)
-                            },
-                            onRemoveWidget = { widgetId -> viewModel.removeWidget(widgetId) },
-                            onWidgetClick = { widget ->
-                                if (state.isJiggleMode) return@HomePageGrid
-                                when (widget.type) {
-                                    BuiltInWidgetType.NOTE -> viewModel.setEditingNoteWidget(widget.id)
-                                    BuiltInWidgetType.SMART_STACK -> viewModel.openSpotlight()
-                                    BuiltInWidgetType.CLOCK -> {
-                                        state.allApps.firstOrNull { it.packageName.contains("clock", ignoreCase = true) }
-                                            ?.let { launchFromIcon(it, null) }
-                                    }
-                                    BuiltInWidgetType.CALENDAR -> {
-                                        state.allApps.firstOrNull { it.packageName.contains("calendar", ignoreCase = true) }
-                                            ?.let { launchFromIcon(it, null) }
-                                    }
-                                    BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
-                                }
-                            },
-                            onDraggingStateChange = { dragging -> isDraggingItem = dragging },
-                            modifier = pageModifier
-                        )
-                    } else {
-                        AppLibraryPage(
-                            categorizedApps = state.categorizedApps,
-                            allApps = state.allApps,
-                            iconCache = viewModel.iconCache,
-                            iconStyle = settings.iconStyle,
-                            tintColor = tintColor,
-                            glassIntensity = settings.glassIntensity,
-                            badgesByPackage = state.badgesByPackage,
-                            enableBadges = settings.enableBadges,
-                            enableHaptics = settings.enableHaptics,
-                            onLaunchApp = launchFromIcon,
-                            onLongPressApp = { app, rect ->
-                                viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
-                            },
-                            onExpandCategory = { cat, rect -> viewModel.openLibraryCategory(cat, rect) },
-                            modifier = pageModifier
-                        )
-                    }
-                }
-
-                // Floating Liquid Glass Dock + Search/Dots Pill
-                if (dockVisibility > 0.02f) {
+                // Floating Liquid Glass Dock overlaid cleanly at BottomCenter (ZERO layout jump on App Library swipe!)
+                if (dockVisibility > 0.01f) {
                     LiquidGlassDockArea(
                         dockApps = dockApps,
                         pageCount = homePageCount,
@@ -679,15 +665,17 @@ fun LauncherScreen(
                             viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
                         onRemoveFromDock = { app -> viewModel.toggleDockApp(app.key) },
-                        modifier = Modifier.graphicsLayer {
-                            alpha = dockVisibility
-                            translationY = (1f - dockVisibility) * 80f
-                        }
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .graphicsLayer {
+                                alpha = dockVisibility
+                                translationY = (1f - dockVisibility) * 140f
+                            }
                     )
                 }
             }
 
-            // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER (Frame-0 origin-to-icon morph) ---
+            // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER ---
             val openFolderSlot = state.openFolder?.let { open ->
                 state.layout.pages.getOrNull(open.pageIndex)
                     ?.filterIsInstance<HomeItem.FolderSlot>()
@@ -718,7 +706,7 @@ fun LauncherScreen(
                 }
             )
 
-            // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY (Frame-0 origin-to-pod morph) ---
+            // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY ---
             val openCat = state.openCategoryLibrary
             val categoryApps = remember(openCat?.category, state.categorizedApps) {
                 state.categorizedApps.firstOrNull { it.first == openCat?.category }?.second.orEmpty()
@@ -765,7 +753,7 @@ fun LauncherScreen(
                 }
             )
 
-            // --- OVERLAY 4: HAPTIC TOUCH CONTEXT MENU (Frame-0 origin-to-icon morph) ---
+            // --- OVERLAY 4: HAPTIC TOUCH APP CONTEXT MENU ---
             HapticTouchMenuOverlay(
                 target = state.contextMenuTarget,
                 iconCache = viewModel.iconCache,
@@ -774,7 +762,7 @@ fun LauncherScreen(
                 glassIntensity = settings.glassIntensity,
                 onProgressChanged = { p -> menuPopProgress = p },
                 onDismiss = { viewModel.dismissContextMenu() },
-                onShortcutClick = { sc -> viewModel.launchShortcut(sc) },
+                onShortcutClick = { viewModel.launchShortcut(it) },
                 onEditHomeScreen = { viewModel.setJiggleMode(true) },
                 onToggleDock = {
                     state.contextMenuTarget?.let { viewModel.toggleDockApp(it.app.key) }
@@ -787,11 +775,46 @@ fun LauncherScreen(
                         { viewModel.removeAppFromFolder(t.pageIndex, t.folderId, t.app.key) }
                     } else null
                 },
+                onMoveToNextPage = state.contextMenuTarget?.let { t ->
+                    if (t.pageIndex != null && t.folderId == null && !t.isInDock) {
+                        { viewModel.moveAppToNextPage(t.pageIndex, t.app.key) }
+                    } else null
+                },
+                onRemoveFromHome = state.contextMenuTarget?.let { t ->
+                    if (t.isOnHomeScreen) {
+                        { viewModel.removeAppFromHome(t.app.key) }
+                    } else null
+                },
+                onAddToHome = state.contextMenuTarget?.let { t ->
+                    if (!t.isOnHomeScreen) {
+                        { viewModel.addAppToHome(t.app.key, clampedHomePage) }
+                    } else null
+                },
+                onOpenLauncherSettings = { viewModel.setSettingsOpen(true) },
                 onAppInfo = {
                     state.contextMenuTarget?.let { viewModel.openAppInfo(it.app.packageName) }
                 },
                 onUninstall = {
                     state.contextMenuTarget?.let { viewModel.uninstallApp(it.app.packageName) }
+                }
+            )
+
+            // --- OVERLAY 4b: FOLDER CONTEXT MENU ---
+            FolderContextMenuOverlay(
+                target = state.folderMenuTarget,
+                glassIntensity = settings.glassIntensity,
+                onProgressChanged = { p -> folderMenuPopProgress = p },
+                onDismiss = { viewModel.dismissFolderContextMenu() },
+                onOpenAndRename = {
+                    state.folderMenuTarget?.let { t ->
+                        viewModel.openFolder(t.pageIndex, t.folder.id, t.sourceBounds)
+                    }
+                },
+                onEditHomeScreen = { viewModel.setJiggleMode(true) },
+                onDissolveFolder = {
+                    state.folderMenuTarget?.let { t ->
+                        viewModel.dissolveFolder(t.pageIndex, t.folder.id)
+                    }
                 }
             )
 
@@ -837,56 +860,6 @@ fun LauncherScreen(
                 onDismiss = { viewModel.setEditingNoteWidget(null) },
                 onSave = { newText ->
                     state.editingNoteWidgetId?.let { viewModel.updateWidgetNote(it, newText) }
-                }
-            )
-
-            // --- TOPMOST LAYER: PURE-GPU iOS 26 SQUIRCLE-TO-SCREEN APP OPEN MORPH ---
-            AppLaunchPopOverlay(
-                app = launchingApp,
-                sourceBounds = launchingBounds,
-                triggerId = launchTriggerId,
-                feelPreset = settings.animFeelPreset,
-                morphState = morphState,
-                iconCache = viewModel.iconCache,
-                iconStyle = settings.iconStyle,
-                tintColor = tintColor,
-                glassIntensity = settings.glassIntensity,
-                onLaunchActivityNow = {
-                    launchingApp?.let { app ->
-                        viewModel.launchApp(
-                            app = app,
-                            launcherContext = activityContext,
-                            sourceView = view,
-                            sourceBounds = launchingBounds,
-                            useFadeHandoff = true
-                        )
-                    }
-                },
-                onFinished = {
-                    launchingApp = null
-                    morphState.openProgress = 0f
-                }
-            )
-
-            // --- TOPMOST LAYER: EXACT INVERSE SQUIRCLE APP CLOSE MORPH ---
-            val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
-            AppReturnPopOverlay(
-                app = lastLaunchedApp,
-                targetBounds = returnTargetBounds,
-                triggerId = if (settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP) landingTriggerId else 0,
-                feelPreset = settings.animFeelPreset,
-                morphState = morphState,
-                iconCache = viewModel.iconCache,
-                iconStyle = settings.iconStyle,
-                tintColor = tintColor,
-                glassIntensity = settings.glassIntensity,
-                onDocked = {
-                    isReturnOverlayActive = false
-                    dockBounceTriggerId++
-                },
-                onFinished = {
-                    isReturnOverlayActive = false
-                    morphState.returnProgress = 0f
                 }
             )
         }
