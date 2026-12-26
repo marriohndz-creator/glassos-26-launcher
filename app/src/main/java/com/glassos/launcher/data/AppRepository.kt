@@ -71,11 +71,11 @@ class AppRepository(private val context: Context) {
 
         val optionsBundle = when {
             useFadeHandoff -> {
-                // Seamless cross-fade directly into our already-expanding Liquid Glass window (no double scale!)
+                // Seamless cross-fade + micro-bloom over our stationary frosted morph card (zero black cut!)
                 ActivityOptions.makeCustomAnimation(
                     launcherContext,
-                    android.R.anim.fade_in,
-                    0
+                    com.glassos.launcher.R.anim.app_enter_handoff,
+                    com.glassos.launcher.R.anim.launcher_hold_exit
                 ).toBundle()
             }
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {

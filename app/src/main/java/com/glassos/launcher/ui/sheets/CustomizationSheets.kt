@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glassos.launcher.BuildConfig
+import com.glassos.launcher.data.AnimFeelPreset
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.IconStyle
@@ -280,8 +281,8 @@ fun CustomizeLauncherOverlay(
                         )
                     }
 
-                    // 2b. App Launch Animation Mode (iLauncher Native vs Liquid Glass Pop-up)
-                    SectionLabel("ANIMACIÓN AL ABRIR APPS")
+                    // 2b. App Launch Animation Mode (Liquid Glass Morph vs iLauncher Native)
+                    SectionLabel("ANIMACIÓN AL ABRIR Y CERRAR APPS")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -293,6 +294,23 @@ fun CustomizeLauncherOverlay(
                                 onClick = { onUpdateSettings { it.copy(launchAnimMode = mode) } },
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    }
+
+                    if (settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP) {
+                        SectionLabel("VELOCIDAD Y SENSACIÓN")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AnimFeelPreset.entries.forEach { preset ->
+                                ToggleChip(
+                                    label = preset.label,
+                                    selected = settings.animFeelPreset == preset,
+                                    onClick = { onUpdateSettings { it.copy(animFeelPreset = preset) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 

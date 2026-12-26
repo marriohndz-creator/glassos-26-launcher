@@ -96,6 +96,19 @@ enum class LaunchAnimMode(val label: String) {
 }
 
 @Serializable
+enum class AnimFeelPreset(
+    val label: String,
+    val openDurationMs: Int,
+    val launchTriggerProgress: Float,
+    val returnStiffness: Float,
+    val returnDamping: Float
+) {
+    FAST("Rápida", 250, 0.74f, 320f, 0.88f),
+    IOS_BALANCED("iOS 26", 335, 0.78f, 235f, 0.86f),
+    SMOOTH("Suave", 420, 0.82f, 180f, 0.85f)
+}
+
+@Serializable
 @Immutable
 data class LauncherSettings(
     val iconStyle: IconStyle = IconStyle.LIQUID_GLASS,
@@ -109,7 +122,8 @@ data class LauncherSettings(
     val enableHaptics: Boolean = true,
     val useIos26IconPack: Boolean = true,
     val useBuiltInIosWallpaper: Boolean = false,
-    val launchAnimMode: LaunchAnimMode = LaunchAnimMode.GLASS_POPUP
+    val launchAnimMode: LaunchAnimMode = LaunchAnimMode.GLASS_POPUP,
+    val animFeelPreset: AnimFeelPreset = AnimFeelPreset.IOS_BALANCED
 )
 
 @Serializable

@@ -84,7 +84,8 @@ import kotlin.math.sin
 
 data class LandingIconEvent(
     val appKey: String,
-    val triggerId: Int
+    val triggerId: Int,
+    val subtleDockBounce: Boolean = false
 )
 
 val LocalIos26IconPackEnabled = compositionLocalOf { true }
@@ -164,20 +165,33 @@ fun IosAppIcon(
         label = "iconOutgoingAlpha"
     )
 
-    // Option A elastic landing catch on the exact icon of the app you just returned from
+    // Elastic landing catch on the exact icon of the app you just returned from
     val catchScale = remember { androidx.compose.animation.core.Animatable(1f) }
     val landingTriggerForThisApp = if (landingEvent?.appKey == app.key) landingEvent.triggerId else 0
-    LaunchedEffect(landingTriggerForThisApp) {
+    val isSubtleDock = landingEvent?.subtleDockBounce == true
+    LaunchedEffect(landingTriggerForThisApp, isSubtleDock) {
         if (landingTriggerForThisApp > 0) {
-            kotlinx.coroutines.delay(95)
-            catchScale.snapTo(1.22f)
-            catchScale.animateTo(
-                targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.45f,
-                    stiffness = 240f
+            if (isSubtleDock) {
+                // Crisp, subtle iOS dock-into-slot micro-settle right as the morph card finishes landing
+                catchScale.snapTo(0.93f)
+                catchScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.54f,
+                        stiffness = 520f
+                    )
                 )
-            )
+            } else {
+                kotlinx.coroutines.delay(95)
+                catchScale.snapTo(1.22f)
+                catchScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.45f,
+                        stiffness = 240f
+                    )
+                )
+            }
         }
     }
 

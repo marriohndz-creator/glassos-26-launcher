@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +80,7 @@ import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.system.rememberSystemSnapshot
 import com.glassos.launcher.ui.components.AppLaunchPopOverlay
+import com.glassos.launcher.ui.components.AppMorphProgressState
 import com.glassos.launcher.ui.components.AppReturnPopOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
@@ -152,19 +155,22 @@ fun LauncherScreen(
     // Live root-coordinate registry of all Home & Dock icons
     val iconBoundsRegistry = remember { mutableMapOf<String, Rect>() }
 
-    // --- iLauncher Native Launch (Activity.startActivity + makeScaleUpAnimation) + Optional Glass Pop-up ---
+    // --- Unified iOS 26 Morph Launch (Zero-Recomposition GPU Path) + Optional Native Mode ---
     var outgoingAppKey by remember { mutableStateOf<String?>(null) }
     var launchingApp by remember { mutableStateOf<AppInfo?>(null) }
     var launchingBounds by remember { mutableStateOf<Rect?>(null) }
     var launchTriggerId by remember { mutableIntStateOf(0) }
-    var launchProgress by remember { mutableFloatStateOf(0f) }
 
     var lastLaunchedApp by remember { mutableStateOf<AppInfo?>(null) }
     var lastLaunchedBounds by remember { mutableStateOf<Rect?>(null) }
     var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
     var landingTriggerId by remember { mutableIntStateOf(0) }
-    var returnProgress by remember { mutableFloatStateOf(0f) }
+    var dockBounceTriggerId by remember { mutableIntStateOf(0) }
+    var isReturnOverlayActive by remember { mutableStateOf(false) }
+
+    // Read ONLY inside Layout / GraphicsLayer / Draw phases -> ZERO recompositions at 120Hz!
+    val morphState = remember { AppMorphProgressState() }
     val currentLaunchMode by rememberUpdatedState(settings.launchAnimMode)
 
     // Synced pop-up progress for Folders, Haptic Touch, and App Library Categories
@@ -181,7 +187,17 @@ fun LauncherScreen(
                         wentBackgroundAfterLaunch = true
                     }
                     launchingApp = null
-                    launchProgress = 0f
+                    isReturnOverlayActive = false
+                    morphState.openProgress = 0f
+                    morphState.returnProgress = 0f
+                    morphState.isReturnPrimed = false
+                }
+                Lifecycle.Event.ON_START -> {
+                    // Phase 1 Return: as soon as Pixel begins revealing GlassOS behind the closing app,
+                    // prime Home Screen spatial zoom so there is zero visual jump when ON_RESUME arrives!
+                    if (wentBackgroundAfterLaunch && lastLaunchedApp != null && currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
+                        morphState.isReturnPrimed = true
+                    }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     outgoingAppKey = null
@@ -189,9 +205,13 @@ fun LauncherScreen(
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
                         if (currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
-                            returnProgress = 0.90f
+                            morphState.isReturnPrimed = false
+                            morphState.returnProgress = 0.90f
+                            isReturnOverlayActive = true
                         }
                         landingTriggerId++
+                    } else {
+                        morphState.isReturnPrimed = false
                     }
                 }
                 else -> Unit
@@ -245,13 +265,11 @@ fun LauncherScreen(
         }
     }
 
-    val activeMorphProgress = maxOf(launchProgress, returnProgress)
-
-    // Hardware blur stays 100% synced to open/close morph & pop-up progress (0dp at idle = 0% battery drain!)
+    // Hardware blur ONLY for persistent/interactive overlays (Folders, Spotlight, Settings, Haptic Touch).
+    // Fast app open/close morph uses pure GPU spatial zoom + depth dim instead of 120Hz RenderEffect blur churn!
     val targetBlur = when {
         hasNonPopOverlay -> 22.dp
         outgoingAppKey != null -> 16.dp
-        activeMorphProgress > 0.02f -> (activeMorphProgress * 14f).dp
         maxPopProgress > 0.02f -> (maxPopProgress * 22f).dp
         pullProgress > 0.03f -> (pullProgress * 18f).dp
         else -> 0.dp
@@ -268,10 +286,8 @@ fun LauncherScreen(
         label = "outgoingHomeScale"
     )
 
-    // Opening zooms Home IN (1.0 -> 1.09); Closing inversely zooms Home OUT (1.09 -> 1.0) in exact lockstep!
     val overlayHomeScale = when {
         state.isSpotlightOpen -> 0.95f
-        activeMorphProgress > 0.01f -> 1f + (activeMorphProgress * 0.09f)
         maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.08f)
         pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
         else -> outgoingHomeScale
@@ -291,18 +307,23 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    // Subtle landing bounce right as the inverse return pop-up finishes landing (only in Native mode where no card covers it)
-    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId, settings.launchAnimMode) {
+    // Native mode plays elastic catch bounce on ON_RESUME; Glass Morph mode plays crisp dock micro-settle on arrival
+    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId, dockBounceTriggerId, settings.launchAnimMode) {
         val app = lastLaunchedApp
-        if (app != null && landingTriggerId > 0 && settings.launchAnimMode == LaunchAnimMode.ILAUNCHER_NATIVE) {
-            LandingIconEvent(app.key, landingTriggerId)
-        } else null
+        when {
+            app == null -> null
+            settings.launchAnimMode == LaunchAnimMode.ILAUNCHER_NATIVE && landingTriggerId > 0 ->
+                LandingIconEvent(app.key, landingTriggerId, subtleDockBounce = false)
+            settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP && dockBounceTriggerId > 0 ->
+                LandingIconEvent(app.key, dockBounceTriggerId, subtleDockBounce = true)
+            else -> null
+        }
     }
 
-    // Hide the grid icon cleanly while its mirrored glass card is lifting off OR returning into that slot
+    // Hide the grid icon cleanly while its unified morph card is lifting off OR returning into that slot
     val hiddenMorphIconKey = when {
         launchingApp != null -> launchingApp?.key
-        returnProgress > 0.05f -> lastLaunchedApp?.key
+        isReturnOverlayActive -> lastLaunchedApp?.key
         else -> null
     }
 
@@ -312,6 +333,8 @@ fun LauncherScreen(
         lastLaunchedBounds = resolved
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
+        morphState.isReturnPrimed = false
+        isReturnOverlayActive = false
 
         when (settings.launchAnimMode) {
             LaunchAnimMode.ILAUNCHER_NATIVE -> {
@@ -332,6 +355,14 @@ fun LauncherScreen(
         }
     }
 
+    val activeSpatialAnchor = remember(launchingApp, launchingBounds, lastLaunchedApp, lastLaunchedBounds) {
+        if (launchingApp != null) {
+            launchingBounds
+        } else {
+            lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
+        }
+    }
+
     CompositionLocalProvider(
         LocalIos26IconPackEnabled provides settings.useIos26IconPack,
         LocalSystemSnapshot provides snapshot,
@@ -349,6 +380,12 @@ fun LauncherScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            val mp = morphState.activeProgress
+                            val ws = 1f + (mp * 0.055f)
+                            scaleX = ws
+                            scaleY = ws
+                        }
                         .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
                 )
             }
@@ -359,8 +396,27 @@ fun LauncherScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .graphicsLayer {
-                        scaleX = overlayHomeScale
-                        scaleY = overlayHomeScale
+                        val mp = morphState.activeProgress
+                        val finalScale = if (mp > 0.001f) {
+                            // True iOS SpringBoard spatial zoom: radiates outward from the tapped icon on open,
+                            // and regroups smoothly back around it on close (ZERO Compose recompositions!)
+                            1f + (mp * 0.11f)
+                        } else {
+                            overlayHomeScale
+                        }
+                        if (mp > 0.001f && activeSpatialAnchor != null && size.width > 0f && size.height > 0f) {
+                            val iconFracX = (activeSpatialAnchor.exactCenterX() / size.width).coerceIn(0.05f, 0.95f)
+                            val iconFracY = (activeSpatialAnchor.exactCenterY() / size.height).coerceIn(0.05f, 0.95f)
+                            transformOrigin = TransformOrigin(
+                                pivotFractionX = 0.5f + (iconFracX - 0.5f) * 0.38f,
+                                pivotFractionY = 0.5f + (iconFracY - 0.5f) * 0.38f
+                            )
+                        } else {
+                            transformOrigin = TransformOrigin.Center
+                        }
+                        scaleX = finalScale
+                        scaleY = finalScale
+                        alpha = 1f - (mp * 0.24f)
                         translationY = spotlightPullPx * 0.34f
                     }
                     .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
@@ -800,16 +856,27 @@ fun LauncherScreen(
                 }
             )
 
-            // --- TOPMOST LAYER: MIRRORED LUMINOUS LIQUID GLASS APP OPEN POP-UP ---
+            // --- GPU DEPTH VEIL (Zero-Recomposition, Zero Blur Stutter during 120Hz App Morph) ---
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (morphState.activeProgress * 0.22f).coerceIn(0f, 0.22f)
+                    }
+                    .background(Color.Black)
+            )
+
+            // --- TOPMOST LAYER: UNIFIED iOS 26 SQUIRCLE-TO-SCREEN APP OPEN MORPH ---
             AppLaunchPopOverlay(
                 app = launchingApp,
                 sourceBounds = launchingBounds,
                 triggerId = launchTriggerId,
+                feelPreset = settings.animFeelPreset,
+                morphState = morphState,
                 iconCache = viewModel.iconCache,
                 iconStyle = settings.iconStyle,
                 tintColor = tintColor,
                 glassIntensity = settings.glassIntensity,
-                onProgressChanged = { p -> launchProgress = p },
                 onLaunchActivityNow = {
                     launchingApp?.let { app ->
                         viewModel.launchApp(
@@ -823,22 +890,30 @@ fun LauncherScreen(
                 },
                 onFinished = {
                     launchingApp = null
-                    launchProgress = 0f
+                    morphState.openProgress = 0f
                 }
             )
 
-            // --- TOPMOST LAYER: EXACT INVERSE LIQUID GLASS APP CLOSE POP-DOWN ---
+            // --- TOPMOST LAYER: EXACT INVERSE SQUIRCLE APP CLOSE MORPH ---
             val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
             AppReturnPopOverlay(
                 app = lastLaunchedApp,
                 targetBounds = returnTargetBounds,
                 triggerId = if (settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP) landingTriggerId else 0,
+                feelPreset = settings.animFeelPreset,
+                morphState = morphState,
                 iconCache = viewModel.iconCache,
                 iconStyle = settings.iconStyle,
                 tintColor = tintColor,
                 glassIntensity = settings.glassIntensity,
-                onProgressChanged = { p -> returnProgress = p },
-                onFinished = { returnProgress = 0f }
+                onDocked = {
+                    isReturnOverlayActive = false
+                    dockBounceTriggerId++
+                },
+                onFinished = {
+                    isReturnOverlayActive = false
+                    morphState.returnProgress = 0f
+                }
             )
         }
     }
