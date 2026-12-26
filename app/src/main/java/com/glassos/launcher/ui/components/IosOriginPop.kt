@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -23,25 +23,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.glassos.launcher.data.AnimFeelPreset
 import com.glassos.launcher.data.AppInfo
@@ -50,36 +42,32 @@ import com.glassos.launcher.data.IconStyle
 import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.data.LiveIosIconType
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 /**
- * Authentic iOS 26 explosive-start, silky-tail launch curve:
- * covers ~60% of the expansion in the first 80ms (instant touch response)
- * and decelerates smoothly over the remaining tail at 120Hz (never feels rushed!).
+ * Smooth, deliberate ease-out cubic curves:
+ * responsive right on tap/release, yet clearly visible and fluid across the entire
+ * icon <-> window travel at 120Hz (never teleporting in 3 frames!).
  */
-private val Ios26LaunchEasing = CubicBezierEasing(0.18f, 0.90f, 0.22f, 1.0f)
+private val IosOpenEasing = CubicBezierEasing(0.22f, 0.61f, 0.36f, 1.0f)
+private val IosCloseEasing = CubicBezierEasing(0.20f, 0.72f, 0.30f, 1.0f)
 
 /**
- * Zero-recomposition state holder read exclusively inside Layout / GraphicsLayer / Draw phases
- * so Home Screen zoom, spatial origin, and morph animations run at a locked 120fps!
+ * Zero-recomposition state holder read exclusively inside GraphicsLayer / Canvas Draw phases
+ * so Home Screen spatial zoom and morph rendering run at a locked 120fps with zero flicker.
  */
 @Stable
 class AppMorphProgressState {
     var openProgress by mutableFloatStateOf(0f)
     var returnProgress by mutableFloatStateOf(0f)
-    var isReturnPrimed by mutableStateOf(false)
 
     val activeProgress: Float
-        get() {
-            val primedFloor = if (isReturnPrimed) 0.78f else 0f
-            return maxOf(openProgress, returnProgress, primedFloor)
-        }
+        get() = maxOf(openProgress, returnProgress)
 }
 
 /**
  * Samples the dominant outer-perimeter background color of an app's icon in ~0.1ms
- * so the expanding & returning morph card seamlessly matches the app's real visual identity
- * (WhatsApp emerald, YouTube light/coral, Spotify cool frost, etc.) with ZERO black flashes!
+ * so the expanding & returning Liquid Glass card blends softly with the app's identity
+ * without ever flashing black or blazing white.
  */
 @Composable
 private fun rememberIconEdgeGlassTint(
@@ -89,11 +77,11 @@ private fun rememberIconEdgeGlassTint(
 ): Color {
     return remember(appKey, bitmap, liveType) {
         when (liveType) {
-            LiveIosIconType.CALENDAR -> Color(0xFFF2F5FA)
-            LiveIosIconType.CLOCK -> Color(0xFFDCE6F8)
+            LiveIosIconType.CALENDAR -> Color(0xFFE6ECF5)
+            LiveIosIconType.CLOCK -> Color(0xFFD2DFF2)
             null -> {
                 if (bitmap == null) {
-                    Color(0xFFE4EFFC)
+                    Color(0xFFDCE7F6)
                 } else {
                     runCatching {
                         val bmp = bitmap.asAndroidBitmap()
@@ -104,7 +92,6 @@ private fun rememberIconEdgeGlassTint(
                         var bSum = 0L
                         var count = 0L
 
-                        // Sample outer ring (inset ~14% from edges to stay inside squircle mask)
                         val steps = 8
                         for (i in 1 until steps) {
                             val t = i.toFloat() / steps.toFloat()
@@ -127,23 +114,22 @@ private fun rememberIconEdgeGlassTint(
                         }
 
                         if (count == 0L) {
-                            Color(0xFFE4EFFC)
+                            Color(0xFFDCE7F6)
                         } else {
                             val r = (rSum / count).toInt().coerceIn(0, 255)
                             val g = (gSum / count).toInt().coerceIn(0, 255)
                             val b = (bSum / count).toInt().coerceIn(0, 255)
                             val sampled = Color(red = r, green = g, blue = b)
                             val luminance = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                            // Lift dark icons softly toward crystal frost so there is NEVER a black flash,
-                            // while preserving vibrant light/medium app hues accurately!
+                            // Keep tone soft and balanced (never dark black, never harsh bright strobe)
                             val liftFraction = when {
-                                luminance < 0.22f -> 0.52f
-                                luminance < 0.45f -> 0.34f
-                                else -> 0.18f
+                                luminance < 0.22f -> 0.44f
+                                luminance < 0.45f -> 0.28f
+                                else -> 0.16f
                             }
-                            lerp(sampled, Color(0xFFEDF4FF), liftFraction)
+                            lerp(sampled, Color(0xFFDDE8F7), liftFraction)
                         }
-                    }.getOrDefault(Color(0xFFE4EFFC))
+                    }.getOrDefault(Color(0xFFDCE7F6))
                 }
             }
         }
@@ -249,13 +235,12 @@ fun <T> IosOriginPopContainer(
 }
 
 /**
- * Unified iOS 26 Squircle-to-Fullscreen App Launch Morph:
- * - Continues seamlessly from the icon's 0.90x finger-press state (feels like the app springs directly
- *   out of your tap).
- * - Uses [Ios26LaunchEasing] (fast explosive start + silky 120Hz deceleration tail) tuned by [feelPreset].
- * - Launches Android's Activity in parallel at ~90-140ms using custom handoff animations so there is
- *   ZERO lag sensation and ZERO black flash.
- * - Zero Compose recompositions per frame during expansion!
+ * Flicker-Free Pure-GPU iOS 26 Squircle-to-Fullscreen App Launch Morph:
+ * - Expands smoothly out of [sourceBounds] using [IosOpenEasing] over [AnimFeelPreset.openDurationMs]
+ *   so the eye clearly follows the icon morphing into the window without rushing.
+ * - Launches Android's Activity in parallel around ~55-60% elapsed time (~200ms in iOS 26 preset)
+ *   so the real app fades in smoothly over the frosted glass without black flashes or cutoffs.
+ * - Uses pure Canvas + GraphicsLayer (ZERO per-frame relayout, ZERO clip-surface flicker!).
  */
 @Composable
 fun AppLaunchPopOverlay(
@@ -290,7 +275,7 @@ fun AppLaunchPopOverlay(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = feelPreset.openDurationMs,
-                easing = Ios26LaunchEasing
+                easing = IosOpenEasing
             )
         ) {
             morphState.openProgress = value
@@ -302,19 +287,20 @@ fun AppLaunchPopOverlay(
         if (!launched) {
             onLaunchActivityNow()
         }
-        // Hold frosted morph card cleanly until ON_STOP clears it once the incoming app renders
-        delay(420)
+        // Keep translucent frosted card steady until ON_STOP clears it once the incoming app is fully opaque
+        delay(500)
         morphState.openProgress = 0f
         onFinished()
     }
 
-    UnifiedSquircleMorphWindow(
+    PureGpuSquircleMorph(
         app = app,
         bitmap = bmp,
         liveType = liveType,
         glassTint = glassTint,
         anchorBounds = sourceBounds,
-        progressProvider = { progress.value },
+        spatialProgressProvider = { progress.value },
+        entryEnvelopeProvider = { 1f },
         isClosing = false,
         iconStyle = iconStyle,
         tintColor = tintColor,
@@ -323,11 +309,12 @@ fun AppLaunchPopOverlay(
 }
 
 /**
- * Exact Inverse of [AppLaunchPopOverlay] when returning from an app to the Home Screen:
- * - Starts immediately on Frame 0 of ON_RESUME at 90% screen size (no pop-in gap, no black flash)
- *   and springs smoothly back into the exact [targetBounds] squircle of the closed app's icon!
- * - Calls [onDocked] the instant it finishes so the grid icon plays a tiny elastic dock settle.
- * - Zero Compose recompositions per frame!
+ * Flicker-Free Exact Inverse Squircle App Close Morph:
+ * - Softly fades in over ~50ms at a comfortable mid-screen scale (0.68) so there is NEVER
+ *   a sudden bright strobe flash when Pixel finishes revealing GlassOS 26.
+ * - Glides deliberately over [AnimFeelPreset.returnDurationMs] using [IosCloseEasing] straight
+ *   back into [targetBounds], dissolving the frosted card back into the crisp app icon.
+ * - Calls [onDocked] at arrival for a subtle elastic dock micro-settle.
  */
 @Composable
 fun AppReturnPopOverlay(
@@ -353,22 +340,25 @@ fun AppReturnPopOverlay(
     val glassTint = rememberIconEdgeGlassTint(app.key, bmp, liveType)
 
     var active by remember(triggerId) { mutableStateOf(true) }
-    val progress = remember(triggerId) { Animatable(0.90f) }
+    // t goes cleanly from 0f (start of return) -> 1f (docked in icon slot)
+    val returnT = remember(triggerId) { Animatable(0f) }
 
     LaunchedEffect(triggerId) {
         active = true
-        morphState.isReturnPrimed = false
-        progress.snapTo(0.90f)
-        morphState.returnProgress = 0.90f
+        returnT.snapTo(0f)
+        morphState.returnProgress = 0f
 
-        progress.animateTo(
-            targetValue = 0f,
-            animationSpec = spring(
-                dampingRatio = feelPreset.returnDamping,
-                stiffness = feelPreset.returnStiffness
+        returnT.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = feelPreset.returnDurationMs,
+                easing = IosCloseEasing
             )
         ) {
-            morphState.returnProgress = value
+            val t = value
+            val entryFade = (t / 0.14f).coerceIn(0f, 1f)
+            val spatialP = (1f - t) * 0.68f
+            morphState.returnProgress = entryFade * spatialP
         }
         morphState.returnProgress = 0f
         active = false
@@ -378,13 +368,14 @@ fun AppReturnPopOverlay(
 
     if (!active) return
 
-    UnifiedSquircleMorphWindow(
+    PureGpuSquircleMorph(
         app = app,
         bitmap = bmp,
         liveType = liveType,
         glassTint = glassTint,
         anchorBounds = targetBounds,
-        progressProvider = { progress.value },
+        spatialProgressProvider = { (1f - returnT.value) * 0.68f },
+        entryEnvelopeProvider = { (returnT.value / 0.14f).coerceIn(0f, 1f) },
         isClosing = true,
         iconStyle = iconStyle,
         tintColor = tintColor,
@@ -393,23 +384,21 @@ fun AppReturnPopOverlay(
 }
 
 /**
- * Single Unified Distortion-Free Squircle <-> Fullscreen Morph Container.
- *
- * Unlike naive non-uniform scaleX/scaleY (which squishes corners into ovals and detaches
- * the icon from its background), this interpolates REAL width, height, position, and
- * corner radius inside Layout + Draw phases with ZERO Compose recompositions per frame:
- * - At p = 0.0: 100% crisp app icon at exact Home/Dock squircle geometry.
- * - At p = 0.0 -> 1.0: Seamless physical expansion into a luminous frosted Pixel-corner window.
- * - At p = 1.0 -> 0.0: Exact mirror shrinking back into the icon and solidifying before dock handoff.
+ * Pure GPU-Only Squircle <-> Window Morph (Zero Relayout, Zero Clip Reallocation, Zero Flicker!):
+ * - Layer 1: Full-screen [Canvas] drawing a single hardware-accelerated rounded rectangle with
+ *   real interpolated width, height, center, and corner radius (`iconSquircle -> 44dp screen`).
+ * - Layer 2: Single [IosIconTile] positioned exclusively via `graphicsLayer` matrix transform
+ *   locked mathematically to the exact same interpolated center `(curCx, curCy)`.
  */
 @Composable
-private fun UnifiedSquircleMorphWindow(
+private fun PureGpuSquircleMorph(
     app: AppInfo,
     bitmap: ImageBitmap?,
     liveType: LiveIosIconType?,
     glassTint: Color,
     anchorBounds: Rect?,
-    progressProvider: () -> Float,
+    spatialProgressProvider: () -> Float,
+    entryEnvelopeProvider: () -> Float,
     isClosing: Boolean,
     iconStyle: IconStyle,
     tintColor: Color,
@@ -417,7 +406,7 @@ private fun UnifiedSquircleMorphWindow(
 ) {
     val density = LocalDensity.current
     val screenCornerPx = with(density) { 44.dp.toPx() }
-    val rimWidthPx = with(density) { 1.15.dp.toPx() }
+    val rimWidthPx = with(density) { 1.1.dp.toPx() }
     val defaultIconPx = with(density) { 62.dp.toPx() }
 
     val iconW = anchorBounds?.width()?.toFloat()?.coerceAtLeast(with(density) { 52.dp.toPx() })
@@ -426,149 +415,119 @@ private fun UnifiedSquircleMorphWindow(
         ?: defaultIconPx
     val iconCornerPx = iconW * 0.23f
 
-    // Reusable dynamic rounded-rect shape read inside graphicsLayer clip (zero recompositions!)
-    val morphClipShape = remember(iconCornerPx, screenCornerPx) {
-        object : Shape {
-            override fun createOutline(
-                size: Size,
-                layoutDirection: LayoutDirection,
-                density: Density
-            ): Outline {
-                val p = progressProvider().coerceIn(0f, 1f)
-                val r = (iconCornerPx + (screenCornerPx - iconCornerPx) * p)
-                    .coerceAtMost(minOf(size.width, size.height) / 2f)
-                return Outline.Rounded(
-                    RoundRect(
-                        left = 0f,
-                        top = 0f,
-                        right = size.width,
-                        bottom = size.height,
-                        cornerRadius = CornerRadius(r, r)
-                    )
-                )
-            }
-        }
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
         val screenW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val screenH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val anchorCx = anchorBounds?.exactCenterX() ?: (screenW / 2f)
         val anchorCy = anchorBounds?.exactCenterY() ?: (screenH / 2f)
 
-        // Start slightly pressed (0.90x) on open to continue seamlessly from finger tap depression!
-        val startW = if (isClosing) iconW else iconW * 0.90f
-        val startH = if (isClosing) iconH else iconH * 0.90f
+        val startW = if (isClosing) iconW else iconW * 0.92f
+        val startH = if (isClosing) iconH else iconH * 0.92f
 
-        Box(
-            modifier = Modifier
-                .layout { measurable, _ ->
-                    val p = progressProvider().coerceIn(0f, 1f)
-                    val curW = (startW + (screenW - startW) * p).roundToInt().coerceAtLeast(1)
-                    val curH = (startH + (screenH - startH) * p).roundToInt().coerceAtLeast(1)
-                    val curCx = anchorCx + (screenW / 2f - anchorCx) * p
-                    val curCy = anchorCy + (screenH / 2f - anchorCy) * p
-                    val placeable = measurable.measure(Constraints.fixed(curW, curH))
-                    layout(screenW.roundToInt(), screenH.roundToInt()) {
-                        placeable.place(
-                            x = (curCx - curW / 2f).roundToInt(),
-                            y = (curCy - curH / 2f).roundToInt()
-                        )
-                    }
-                }
-                .graphicsLayer {
-                    clip = true
-                    shape = morphClipShape
-                    val p = progressProvider().coerceIn(0f, 1f)
-                    // Crisp throughout expansion; silky fade-out in final 3% of close to blend into grid slot
-                    alpha = if (isClosing) {
-                        (p * 18f).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
-                }
-                .drawWithContent {
-                    val p = progressProvider().coerceIn(0f, 1f)
-                    val r = (iconCornerPx + (screenCornerPx - iconCornerPx) * p)
-                        .coerceAtMost(minOf(size.width, size.height) / 2f)
-                    val cr = CornerRadius(r, r)
+        // Layer 1: Pure GPU Canvas morphing glass surface (ZERO relayout, ZERO flicker!)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val p = spatialProgressProvider().coerceIn(0f, 1f)
+            val env = entryEnvelopeProvider().coerceIn(0f, 1f)
 
-                    // 1. Luminous frosted app-tinted surface blooming seamlessly out of the icon edges
-                    val bgAlpha = if (isClosing) {
-                        ((p - 0.05f) / 0.30f).coerceIn(0f, 1f) * 0.90f
-                    } else {
-                        ((p - 0.03f) / 0.24f).coerceIn(0f, 1f) * 0.92f
-                    }
-                    if (bgAlpha > 0.005f) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to lerp(glassTint, Color.White, 0.22f).copy(alpha = bgAlpha),
-                                0.48f to glassTint.copy(alpha = bgAlpha * 0.95f),
-                                1.0f to lerp(glassTint, Color(0xFFDCE6F6), 0.18f).copy(alpha = bgAlpha * 0.92f)
-                            ),
-                            cornerRadius = cr
-                        )
-                        // Subtle top-left Liquid Glass specular sheen
-                        drawRoundRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = bgAlpha * 0.36f),
-                                    Color.White.copy(alpha = bgAlpha * 0.05f),
-                                    Color.Transparent
-                                ),
-                                start = Offset.Zero,
-                                end = Offset(size.width * 0.72f, size.height * 0.55f)
-                            ),
-                            cornerRadius = cr
-                        )
-                    }
+            val curW = startW + (screenW - startW) * p
+            val curH = startH + (screenH - startH) * p
+            val curCx = anchorCx + (screenW / 2f - anchorCx) * p
+            val curCy = anchorCy + (screenH / 2f - anchorCy) * p
+            val topLeft = Offset(curCx - curW / 2f, curCy - curH / 2f)
+            val rectSize = Size(curW, curH)
+            val r = (iconCornerPx + (screenCornerPx - iconCornerPx) * p)
+                .coerceAtMost(minOf(curW, curH) / 2f)
+            val cr = CornerRadius(r, r)
 
-                    // 2. Centered crisp icon artwork morphing in/out inside the unified container
-                    drawContent()
+            // Smooth, translucent Liquid Glass surface (never opaque strobe, never black flash)
+            val bgAlpha = if (isClosing) {
+                env * ((p - 0.04f) / 0.34f).coerceIn(0f, 1f) * 0.64f
+            } else {
+                ((p - 0.04f) / 0.46f).coerceIn(0f, 1f) * 0.72f
+            }
 
-                    // 3. Undistorted 1.15dp Liquid Glass specular rim around the live morphing silhouette
-                    val rimAlpha = (p * 3.5f).coerceIn(0f, 1f) * (1f - (p - 0.78f).coerceAtLeast(0f) * 3.2f).coerceIn(0f, 1f)
-                    if (rimAlpha > 0.01f) {
-                        drawRoundRect(
-                            brush = Brush.linearGradient(
-                                0.0f to Color.White.copy(alpha = 0.65f * rimAlpha),
-                                0.45f to Color.White.copy(alpha = 0.14f * rimAlpha),
-                                1.0f to glassTint.copy(alpha = 0.42f * rimAlpha)
-                            ),
-                            cornerRadius = cr,
-                            style = Stroke(width = rimWidthPx)
-                        )
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            IosIconTile(
-                bitmap = bitmap,
-                fallbackLetter = app.label.firstOrNull()?.uppercase() ?: "?",
-                iconStyle = iconStyle,
-                tintColor = tintColor,
-                glassIntensity = glassIntensity,
-                size = with(density) { iconW.toDp() },
-                liveIconType = liveType,
-                modifier = Modifier
-                    .requiredSize(with(density) { iconW.toDp() })
-                    .graphicsLayer {
-                        val p = progressProvider().coerceIn(0f, 1f)
-                        if (isClosing) {
-                            // On return: starts as a soft centered emblem and solidifies back to exact 1.0x crisp icon!
-                            val s = 1f + 0.32f * p
-                            scaleX = s
-                            scaleY = s
-                            alpha = (1f - (p - 0.16f).coerceAtLeast(0f) * 0.78f).coerceIn(0.42f, 1f)
-                        } else {
-                            // On open: begins at exact pressed 0.90x icon -> lifts cleanly to 1.28x soft splash emblem
-                            val s = 0.90f + 0.38f * p
-                            scaleX = s
-                            scaleY = s
-                            alpha = (1f - (p - 0.18f).coerceAtLeast(0f) * 0.72f).coerceIn(0.45f, 1f)
-                        }
-                    }
-            )
+            if (bgAlpha > 0.004f) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to lerp(glassTint, Color.White, 0.18f).copy(alpha = bgAlpha),
+                        0.5f to glassTint.copy(alpha = bgAlpha * 0.95f),
+                        1.0f to lerp(glassTint, Color(0xFFD2DFEE), 0.16f).copy(alpha = bgAlpha * 0.92f),
+                        startY = topLeft.y,
+                        endY = topLeft.y + curH
+                    ),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = cr
+                )
+                // Soft Liquid Glass top specular highlight
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = bgAlpha * 0.32f),
+                            Color.White.copy(alpha = bgAlpha * 0.04f),
+                            Color.Transparent
+                        ),
+                        start = topLeft,
+                        end = Offset(topLeft.x + curW * 0.72f, topLeft.y + curH * 0.55f)
+                    ),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = cr
+                )
+            }
+
+            // Crisp undistorted 1.1dp specular glass rim around the morphing silhouette
+            val rimAlpha = env *
+                ((p - 0.04f) * 3.6f).coerceIn(0f, 1f) *
+                (1f - (p - 0.80f).coerceAtLeast(0f) * 4.0f).coerceIn(0f, 1f)
+            if (rimAlpha > 0.01f) {
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = 0.58f * rimAlpha),
+                        0.5f to Color.White.copy(alpha = 0.14f * rimAlpha),
+                        1.0f to glassTint.copy(alpha = 0.36f * rimAlpha),
+                        start = topLeft,
+                        end = Offset(topLeft.x + curW, topLeft.y + curH)
+                    ),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    cornerRadius = cr,
+                    style = Stroke(width = rimWidthPx)
+                )
+            }
         }
+
+        // Layer 2: Crisp icon artwork riding in exact lockstep on pure GPU transform
+        IosIconTile(
+            bitmap = bitmap,
+            fallbackLetter = app.label.firstOrNull()?.uppercase() ?: "?",
+            iconStyle = iconStyle,
+            tintColor = tintColor,
+            glassIntensity = glassIntensity,
+            size = with(density) { iconW.toDp() },
+            liveIconType = liveType,
+            modifier = Modifier.graphicsLayer {
+                val p = spatialProgressProvider().coerceIn(0f, 1f)
+                val env = entryEnvelopeProvider().coerceIn(0f, 1f)
+                val curCx = anchorCx + (screenW / 2f - anchorCx) * p
+                val curCy = anchorCy + (screenH / 2f - anchorCy) * p
+                translationX = curCx - screenW / 2f
+                translationY = curCy - screenH / 2f
+                if (isClosing) {
+                    val s = 1f + 0.36f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = env * (1f - (p - 0.12f).coerceAtLeast(0f) * 0.55f).coerceIn(0.60f, 1f)
+                } else {
+                    val s = 0.92f + 0.36f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = (1f - (p - 0.25f).coerceAtLeast(0f) * 0.60f).coerceIn(0.55f, 1f)
+                }
+            }
+        )
     }
 }

@@ -100,12 +100,11 @@ enum class AnimFeelPreset(
     val label: String,
     val openDurationMs: Int,
     val launchTriggerProgress: Float,
-    val returnStiffness: Float,
-    val returnDamping: Float
+    val returnDurationMs: Int
 ) {
-    FAST("Rápida", 250, 0.74f, 320f, 0.88f),
-    IOS_BALANCED("iOS 26", 335, 0.78f, 235f, 0.86f),
-    SMOOTH("Suave", 420, 0.82f, 180f, 0.85f)
+    FAST("Rápida", 280, 0.76f, 300),
+    IOS_BALANCED("iOS 26", 360, 0.79f, 380),
+    SMOOTH("Suave", 460, 0.82f, 480)
 }
 
 @Serializable

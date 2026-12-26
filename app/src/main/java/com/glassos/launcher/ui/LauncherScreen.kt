@@ -14,7 +14,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -190,14 +189,6 @@ fun LauncherScreen(
                     isReturnOverlayActive = false
                     morphState.openProgress = 0f
                     morphState.returnProgress = 0f
-                    morphState.isReturnPrimed = false
-                }
-                Lifecycle.Event.ON_START -> {
-                    // Phase 1 Return: as soon as Pixel begins revealing GlassOS behind the closing app,
-                    // prime Home Screen spatial zoom so there is zero visual jump when ON_RESUME arrives!
-                    if (wentBackgroundAfterLaunch && lastLaunchedApp != null && currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
-                        morphState.isReturnPrimed = true
-                    }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     outgoingAppKey = null
@@ -205,13 +196,9 @@ fun LauncherScreen(
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
                         if (currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
-                            morphState.isReturnPrimed = false
-                            morphState.returnProgress = 0.90f
                             isReturnOverlayActive = true
                         }
                         landingTriggerId++
-                    } else {
-                        morphState.isReturnPrimed = false
                     }
                 }
                 else -> Unit
@@ -333,7 +320,6 @@ fun LauncherScreen(
         lastLaunchedBounds = resolved
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
-        morphState.isReturnPrimed = false
         isReturnOverlayActive = false
 
         when (settings.launchAnimMode) {
@@ -382,7 +368,7 @@ fun LauncherScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             val mp = morphState.activeProgress
-                            val ws = 1f + (mp * 0.055f)
+                            val ws = 1f + (mp * 0.04f)
                             scaleX = ws
                             scaleY = ws
                         }
@@ -398,9 +384,8 @@ fun LauncherScreen(
                     .graphicsLayer {
                         val mp = morphState.activeProgress
                         val finalScale = if (mp > 0.001f) {
-                            // True iOS SpringBoard spatial zoom: radiates outward from the tapped icon on open,
-                            // and regroups smoothly back around it on close (ZERO Compose recompositions!)
-                            1f + (mp * 0.11f)
+                            // Smooth iOS SpringBoard spatial zoom radiating gently around the icon (zero flicker!)
+                            1f + (mp * 0.065f)
                         } else {
                             overlayHomeScale
                         }
@@ -408,15 +393,14 @@ fun LauncherScreen(
                             val iconFracX = (activeSpatialAnchor.exactCenterX() / size.width).coerceIn(0.05f, 0.95f)
                             val iconFracY = (activeSpatialAnchor.exactCenterY() / size.height).coerceIn(0.05f, 0.95f)
                             transformOrigin = TransformOrigin(
-                                pivotFractionX = 0.5f + (iconFracX - 0.5f) * 0.38f,
-                                pivotFractionY = 0.5f + (iconFracY - 0.5f) * 0.38f
+                                pivotFractionX = 0.5f + (iconFracX - 0.5f) * 0.32f,
+                                pivotFractionY = 0.5f + (iconFracY - 0.5f) * 0.32f
                             )
                         } else {
                             transformOrigin = TransformOrigin.Center
                         }
                         scaleX = finalScale
                         scaleY = finalScale
-                        alpha = 1f - (mp * 0.24f)
                         translationY = spotlightPullPx * 0.34f
                     }
                     .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
@@ -856,17 +840,7 @@ fun LauncherScreen(
                 }
             )
 
-            // --- GPU DEPTH VEIL (Zero-Recomposition, Zero Blur Stutter during 120Hz App Morph) ---
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = (morphState.activeProgress * 0.22f).coerceIn(0f, 0.22f)
-                    }
-                    .background(Color.Black)
-            )
-
-            // --- TOPMOST LAYER: UNIFIED iOS 26 SQUIRCLE-TO-SCREEN APP OPEN MORPH ---
+            // --- TOPMOST LAYER: PURE-GPU iOS 26 SQUIRCLE-TO-SCREEN APP OPEN MORPH ---
             AppLaunchPopOverlay(
                 app = launchingApp,
                 sourceBounds = launchingBounds,
