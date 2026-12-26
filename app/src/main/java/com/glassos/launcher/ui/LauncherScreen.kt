@@ -4,7 +4,6 @@ import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -53,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,9 +78,9 @@ import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.system.rememberSystemSnapshot
 import com.glassos.launcher.ui.components.AppLaunchPopOverlay
+import com.glassos.launcher.ui.components.AppReturnPopOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
-import com.glassos.launcher.ui.components.IconLandingHaloOverlay
 import com.glassos.launcher.ui.components.LandingIconEvent
 import com.glassos.launcher.ui.components.LiquidGlassDockArea
 import com.glassos.launcher.ui.components.LocalIconBoundsRegistry
@@ -164,7 +164,8 @@ fun LauncherScreen(
     var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
     var landingTriggerId by remember { mutableIntStateOf(0) }
-    val springboardSettleScale = remember { Animatable(1f) }
+    var returnProgress by remember { mutableFloatStateOf(0f) }
+    val currentLaunchMode by rememberUpdatedState(settings.launchAnimMode)
 
     // Synced pop-up progress for Folders, Haptic Touch, and App Library Categories
     var folderPopProgress by remember { mutableFloatStateOf(0f) }
@@ -181,26 +182,16 @@ fun LauncherScreen(
                     }
                     launchingApp = null
                     launchProgress = 0f
-                    scope.launch { springboardSettleScale.snapTo(1f) }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    // Always clear outgoing launch wash on resume so Home never gets stuck blurred
                     outgoingAppKey = null
                     if (wentBackgroundAfterLaunch && lastLaunchedApp != null) {
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
-                        landingTriggerId++
-                        scope.launch {
-                            delay(95)
-                            springboardSettleScale.snapTo(1.085f)
-                            springboardSettleScale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.78f,
-                                    stiffness = 220f
-                                )
-                            )
+                        if (currentLaunchMode == LaunchAnimMode.GLASS_POPUP) {
+                            returnProgress = 0.90f
                         }
+                        landingTriggerId++
                     }
                 }
                 else -> Unit
@@ -254,11 +245,13 @@ fun LauncherScreen(
         }
     }
 
-    // Hardware blur stays 100% synced to pop-up & launch progress (0dp at idle = 0% battery drain!)
+    val activeMorphProgress = maxOf(launchProgress, returnProgress)
+
+    // Hardware blur stays 100% synced to open/close morph & pop-up progress (0dp at idle = 0% battery drain!)
     val targetBlur = when {
         hasNonPopOverlay -> 22.dp
         outgoingAppKey != null -> 16.dp
-        launchProgress > 0.02f -> (launchProgress * 14f).dp
+        activeMorphProgress > 0.02f -> (activeMorphProgress * 14f).dp
         maxPopProgress > 0.02f -> (maxPopProgress * 22f).dp
         pullProgress > 0.03f -> (pullProgress * 18f).dp
         else -> 0.dp
@@ -275,9 +268,10 @@ fun LauncherScreen(
         label = "outgoingHomeScale"
     )
 
+    // Opening zooms Home IN (1.0 -> 1.09); Closing inversely zooms Home OUT (1.09 -> 1.0) in exact lockstep!
     val overlayHomeScale = when {
         state.isSpotlightOpen -> 0.95f
-        launchProgress > 0.01f -> 1f + (launchProgress * 0.12f)
+        activeMorphProgress > 0.01f -> 1f + (activeMorphProgress * 0.09f)
         maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.08f)
         pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
         else -> outgoingHomeScale
@@ -297,12 +291,21 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId) {
+    // Subtle landing bounce right as the inverse return pop-up finishes landing (only in Native mode where no card covers it)
+    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId, settings.launchAnimMode) {
         val app = lastLaunchedApp
-        if (app != null && landingTriggerId > 0) LandingIconEvent(app.key, landingTriggerId) else null
+        if (app != null && landingTriggerId > 0 && settings.launchAnimMode == LaunchAnimMode.ILAUNCHER_NATIVE) {
+            LandingIconEvent(app.key, landingTriggerId)
+        } else null
     }
 
-    // Launches via selected mode: iLauncher native Activity.startActivity(makeScaleUpAnimation) OR 260ms Glass Pop-up
+    // Hide the grid icon cleanly while its mirrored glass card is lifting off OR returning into that slot
+    val hiddenMorphIconKey = when {
+        launchingApp != null -> launchingApp?.key
+        returnProgress > 0.05f -> lastLaunchedApp?.key
+        else -> null
+    }
+
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
         val resolved = rect ?: iconBoundsRegistry[app.key]
         lastLaunchedApp = app
@@ -313,8 +316,7 @@ fun LauncherScreen(
         when (settings.launchAnimMode) {
             LaunchAnimMode.ILAUNCHER_NATIVE -> {
                 outgoingAppKey = app.key
-                viewModel.launchApp(app, activityContext, view, resolved)
-                // Safety reset in case the target app fails to open or opens a non-stopping dialog
+                viewModel.launchApp(app, activityContext, view, resolved, useFadeHandoff = false)
                 scope.launch {
                     delay(700)
                     if (!wentBackgroundAfterLaunch) outgoingAppKey = null
@@ -335,7 +337,7 @@ fun LauncherScreen(
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
-        LocalLaunchingIconKey provides launchingApp?.key,
+        LocalLaunchingIconKey provides hiddenMorphIconKey,
         LocalOutgoingIconKey provides outgoingAppKey,
         LocalOverscrollConfiguration provides null
     ) {
@@ -357,9 +359,8 @@ fun LauncherScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .graphicsLayer {
-                        val combinedScale = overlayHomeScale * springboardSettleScale.value
-                        scaleX = combinedScale
-                        scaleY = combinedScale
+                        scaleX = overlayHomeScale
+                        scaleY = overlayHomeScale
                         translationY = spotlightPullPx * 0.34f
                     }
                     .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
@@ -646,13 +647,6 @@ fun LauncherScreen(
                 }
             }
 
-            // --- OPTION A: SUBTLE LUMINOUS LANDING HALO ON CLOSED APP ICON ---
-            val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
-            IconLandingHaloOverlay(
-                targetBounds = returnTargetBounds,
-                triggerId = landingTriggerId
-            )
-
             // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER (Frame-0 origin-to-icon morph) ---
             val openFolderSlot = state.openFolder?.let { open ->
                 state.layout.pages.getOrNull(open.pageIndex)
@@ -806,7 +800,7 @@ fun LauncherScreen(
                 }
             )
 
-            // --- TOPMOST LAYER: FRAME-0 ICON-TO-FULLSCREEN APP LAUNCH POP-UP ---
+            // --- TOPMOST LAYER: MIRRORED LUMINOUS LIQUID GLASS APP OPEN POP-UP ---
             AppLaunchPopOverlay(
                 app = launchingApp,
                 sourceBounds = launchingBounds,
@@ -818,13 +812,33 @@ fun LauncherScreen(
                 onProgressChanged = { p -> launchProgress = p },
                 onLaunchActivityNow = {
                     launchingApp?.let { app ->
-                        viewModel.launchApp(app, activityContext, view, launchingBounds)
+                        viewModel.launchApp(
+                            app = app,
+                            launcherContext = activityContext,
+                            sourceView = view,
+                            sourceBounds = launchingBounds,
+                            useFadeHandoff = true
+                        )
                     }
                 },
                 onFinished = {
                     launchingApp = null
                     launchProgress = 0f
                 }
+            )
+
+            // --- TOPMOST LAYER: EXACT INVERSE LIQUID GLASS APP CLOSE POP-DOWN ---
+            val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
+            AppReturnPopOverlay(
+                app = lastLaunchedApp,
+                targetBounds = returnTargetBounds,
+                triggerId = if (settings.launchAnimMode == LaunchAnimMode.GLASS_POPUP) landingTriggerId else 0,
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity,
+                onProgressChanged = { p -> returnProgress = p },
+                onFinished = { returnProgress = 0f }
             )
         }
     }

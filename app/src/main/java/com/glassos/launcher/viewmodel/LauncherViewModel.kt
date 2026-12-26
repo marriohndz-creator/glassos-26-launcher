@@ -203,9 +203,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         app: AppInfo,
         launcherContext: android.content.Context = getApplication(),
         sourceView: View? = null,
-        sourceBounds: Rect? = null
+        sourceBounds: Rect? = null,
+        useFadeHandoff: Boolean = false
     ) {
-        if (repository.launchApp(app, launcherContext, sourceView, sourceBounds)) {
+        if (repository.launchApp(app, launcherContext, sourceView, sourceBounds, useFadeHandoff)) {
             updateLayout { current ->
                 val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
                 current.copy(recentLaunchedKeys = updatedRecents)

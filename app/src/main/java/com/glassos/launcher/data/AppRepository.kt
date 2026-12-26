@@ -59,7 +59,8 @@ class AppRepository(private val context: Context) {
         app: AppInfo,
         launcherContext: Context = context,
         sourceView: View? = null,
-        rootBounds: Rect? = null
+        rootBounds: Rect? = null,
+        useFadeHandoff: Boolean = false
     ): Boolean {
         val component = ComponentName(app.packageName, app.activityName)
         val launchIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -69,6 +70,14 @@ class AppRepository(private val context: Context) {
         }
 
         val optionsBundle = when {
+            useFadeHandoff -> {
+                // Seamless cross-fade directly into our already-expanding Liquid Glass window (no double scale!)
+                ActivityOptions.makeCustomAnimation(
+                    launcherContext,
+                    android.R.anim.fade_in,
+                    0
+                ).toBundle()
+            }
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
                 ActivityOptions.makeScaleUpAnimation(
                     sourceView,
