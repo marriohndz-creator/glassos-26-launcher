@@ -76,7 +76,7 @@ import com.glassos.launcher.data.LaunchAnimMode
 import com.glassos.launcher.data.LauncherSettings
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.AppUpdater
-import com.glassos.launcher.system.InstallLaunchStatus
+import com.glassos.launcher.system.InstallLaunchResult
 import com.glassos.launcher.system.NotificationBadgeStore
 import com.glassos.launcher.system.UpdateCheckResult
 import com.glassos.launcher.ui.theme.GlassPalette
@@ -397,7 +397,9 @@ private fun InAppUpdaterCard(context: Context) {
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var statusText by remember { mutableStateOf("Versión instalada: v${BuildConfig.VERSION_NAME}") }
+    var statusText by remember {
+        mutableStateOf("Instalada: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
+    }
     var availableUpdate by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
 
     Column(
@@ -446,33 +448,37 @@ private fun InAppUpdaterCard(context: Context) {
             ActionPillButton(
                 icon = Icons.Rounded.SystemUpdate,
                 text = if (AppUpdater.canRequestPackageInstalls(context)) {
-                    "Instalar ${pending.tagName} ahora"
+                    "Descargar e instalar ${pending.tagName}"
                 } else {
                     "1. Permitir e instalar ${pending.tagName}"
                 },
                 accentColor = GlassPalette.BatteryGreen,
                 onClick = {
-                    // If APK was already downloaded and permission is now granted, install immediately!
-                    if (AppUpdater.installCachedApkIfPresent(context)) {
-                        statusText = "Abriendo instalador de ${pending.tagName}…"
+                    val cached = AppUpdater.installCachedApkForTagIfValid(context, pending.tagName)
+                    if (cached != null) {
+                        statusText = "Instalando v${cached.versionName} (build ${cached.versionCode})…"
                         return@ActionPillButton
                     }
                     downloading = true
                     progress = 0f
                     statusText = "Descargando ${pending.tagName}…"
                     scope.launch {
-                        val res = AppUpdater.downloadAndTriggerInstall(context, pending.apkUrl) { p ->
+                        val res = AppUpdater.downloadAndTriggerInstall(
+                            context = context,
+                            tagName = pending.tagName,
+                            apkUrl = pending.apkUrl
+                        ) { p ->
                             progress = p
                             statusText = "Descargando ${pending.tagName} (${(p * 100).toInt()}%)…"
                         }
                         downloading = false
-                        statusText = when (res.getOrNull()) {
-                            InstallLaunchStatus.INSTALLER_OPENED ->
-                                "Confirma «Actualizar» en el diálogo de Android"
-                            InstallLaunchStatus.NEED_UNKNOWN_SOURCES_PERMISSION ->
+                        statusText = when (val value = res.getOrNull()) {
+                            is InstallLaunchResult.InstallerOpened ->
+                                "Abriendo instalador v${value.versionName} (build ${value.versionCode})"
+                            InstallLaunchResult.NeedUnknownSourcesPermission ->
                                 "Activa «Permitir desde esta fuente», vuelve y toca el botón otra vez"
                             null ->
-                                "Error al descargar: ${res.exceptionOrNull()?.localizedMessage ?: "reintenta"}"
+                                "Error: ${res.exceptionOrNull()?.localizedMessage ?: "reintenta"}"
                         }
                     }
                 }
@@ -491,14 +497,14 @@ private fun InAppUpdaterCard(context: Context) {
                     checking = true
                     statusText = "Consultando GitHub Releases…"
                     scope.launch {
-                        when (val result = AppUpdater.checkLatestRelease()) {
+                        when (val result = AppUpdater.checkLatestRelease(context)) {
                             is UpdateCheckResult.UpdateAvailable -> {
                                 availableUpdate = result
                                 statusText = "¡Nueva versión disponible: ${result.tagName}!"
                             }
                             is UpdateCheckResult.UpToDate -> {
                                 availableUpdate = null
-                                statusText = "Ya tienes la última versión (v${result.currentVersion})"
+                                statusText = "Al día: v${result.currentVersion} (build ${BuildConfig.VERSION_CODE})"
                             }
                             is UpdateCheckResult.Error -> {
                                 statusText = "No se pudo comprobar: ${result.message}"

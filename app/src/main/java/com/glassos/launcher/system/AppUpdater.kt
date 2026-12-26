@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.glassos.launcher.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,14 +43,16 @@ sealed interface UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult
 }
 
-enum class InstallLaunchStatus {
-    INSTALLER_OPENED,
-    NEED_UNKNOWN_SOURCES_PERMISSION
+sealed interface InstallLaunchResult {
+    data class InstallerOpened(val versionName: String, val versionCode: Long) : InstallLaunchResult
+    data object NeedUnknownSourcesPermission : InstallLaunchResult
 }
 
 /**
  * On-demand 1-tap GitHub Releases updater.
- * Never polls in the background — only runs when the user taps "Buscar actualización".
+ * - Zero background polling / 0% idle battery.
+ * - Names APKs by exact release tag and cleans stale cached APKs so an older version can NEVER be reinstalled.
+ * - Follows cross-host GitHub CDN redirects explicitly and verifies downloaded APK versionCode before installing.
  */
 object AppUpdater {
     private const val REPO = "marriohndz-creator/glassos-26-launcher"
@@ -72,15 +75,20 @@ object AppUpdater {
         }
     }
 
-    suspend fun checkLatestRelease(): UpdateCheckResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val conn = (URL(LATEST_API).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "GlassOS26-Launcher/${BuildConfig.VERSION_NAME}")
+    fun clearStaleUpdateCache(context: Context, keepTag: String? = null) {
+        val dir = File(context.cacheDir, "updates")
+        if (!dir.exists()) return
+        val keepName = keepTag?.let { apkFileNameForTag(it) }
+        dir.listFiles()?.forEach { file ->
+            if (file.name != keepName) {
+                runCatching { file.delete() }
             }
+        }
+    }
+
+    suspend fun checkLatestRelease(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = openWithRedirects(LATEST_API, acceptHeader = "application/vnd.github+json")
             try {
                 val code = conn.responseCode
                 if (code == 404) {
@@ -97,12 +105,14 @@ object AppUpdater {
                 val remoteTag = release.tagName.removePrefix("v").trim()
                 val current = BuildConfig.VERSION_NAME.removePrefix("v").trim()
                 if (isNewerVersion(remoteTag, current)) {
+                    clearStaleUpdateCache(context, keepTag = release.tagName)
                     UpdateCheckResult.UpdateAvailable(
                         tagName = release.tagName,
                         notes = release.body.trim(),
                         apkUrl = apkAsset.downloadUrl
                     )
                 } else {
+                    clearStaleUpdateCache(context, keepTag = null)
                     UpdateCheckResult.UpToDate(BuildConfig.VERSION_NAME)
                 }
             } finally {
@@ -115,21 +125,22 @@ object AppUpdater {
 
     suspend fun downloadAndTriggerInstall(
         context: Context,
+        tagName: String,
         apkUrl: String,
         onProgress: (Float) -> Unit
-    ): Result<InstallLaunchStatus> = withContext(Dispatchers.IO) {
+    ): Result<InstallLaunchResult> = withContext(Dispatchers.IO) {
         runCatching {
+            clearStaleUpdateCache(context, keepTag = null)
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val outFile = File(updatesDir, "glassos26-update.apk")
+            val outFile = File(updatesDir, apkFileNameForTag(tagName))
             if (outFile.exists()) outFile.delete()
 
-            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "GlassOS26-Launcher/${BuildConfig.VERSION_NAME}")
-            }
+            val conn = openWithRedirects(apkUrl, acceptHeader = "application/octet-stream")
             try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    error("Descarga falló con HTTP $code")
+                }
                 val total = conn.contentLengthLong.coerceAtLeast(1L)
                 conn.inputStream.use { input ->
                     FileOutputStream(outFile).use { output ->
@@ -142,29 +153,88 @@ object AppUpdater {
                             copied += read
                             onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
                         }
+                        output.fd.sync()
                     }
                 }
             } finally {
                 conn.disconnect()
             }
 
+            // Validate downloaded APK integrity & verify it is strictly newer than installed build
+            val archiveInfo = validateDownloadedApk(context, outFile)
+            val newVersionName = archiveInfo.versionName ?: tagName.removePrefix("v")
+            val newVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+
             withContext(Dispatchers.Main) {
                 if (!canRequestPackageInstalls(context)) {
                     openInstallPermissionSettings(context)
-                    InstallLaunchStatus.NEED_UNKNOWN_SOURCES_PERMISSION
+                    InstallLaunchResult.NeedUnknownSourcesPermission
                 } else {
                     launchApkInstaller(context, outFile)
-                    InstallLaunchStatus.INSTALLER_OPENED
+                    InstallLaunchResult.InstallerOpened(newVersionName, newVersionCode)
                 }
             }
         }
     }
 
-    fun installCachedApkIfPresent(context: Context): Boolean {
-        val file = File(File(context.cacheDir, "updates"), "glassos26-update.apk")
-        if (!file.exists() || !canRequestPackageInstalls(context)) return false
+    /**
+     * Installs a cached APK ONLY if it matches the exact requested [tagName],
+     * passes archive validation, and has a strictly higher versionCode than currently installed.
+     */
+    fun installCachedApkForTagIfValid(context: Context, tagName: String): InstallLaunchResult.InstallerOpened? {
+        if (!canRequestPackageInstalls(context)) return null
+        val file = File(File(context.cacheDir, "updates"), apkFileNameForTag(tagName))
+        if (!file.exists()) return null
+        val info = runCatching { validateDownloadedApk(context, file) }.getOrNull() ?: run {
+            runCatching { file.delete() }
+            return null
+        }
         launchApkInstaller(context, file)
-        return true
+        return InstallLaunchResult.InstallerOpened(
+            versionName = info.versionName ?: tagName.removePrefix("v"),
+            versionCode = PackageInfoCompat.getLongVersionCode(info)
+        )
+    }
+
+    private fun validateDownloadedApk(context: Context, apkFile: File): android.content.pm.PackageInfo {
+        if (!apkFile.exists() || apkFile.length() < 500_000L) {
+            error("APK incompleto (${apkFile.length()} bytes)")
+        }
+        val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            ?: error("El archivo descargado no es un APK válido")
+        if (info.packageName != context.packageName) {
+            error("Paquete incompatible: ${info.packageName}")
+        }
+        val archiveCode = PackageInfoCompat.getLongVersionCode(info)
+        if (archiveCode <= BuildConfig.VERSION_CODE.toLong()) {
+            error("El APK descargado (build $archiveCode) no es más nuevo que el instalado (${BuildConfig.VERSION_CODE})")
+        }
+        return info
+    }
+
+    private fun openWithRedirects(initialUrl: String, acceptHeader: String): HttpURLConnection {
+        var currentUrl = initialUrl
+        repeat(6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("Accept", acceptHeader)
+                setRequestProperty("User-Agent", "GlassOS26-Launcher/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val next = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (next.isNullOrBlank()) error("Redirección vacía (HTTP $code)")
+                currentUrl = URL(URL(currentUrl), next).toString()
+            } else {
+                return conn
+            }
+        }
+        error("Demasiadas redirecciones al descargar desde GitHub")
     }
 
     private fun launchApkInstaller(context: Context, apkFile: File) {
@@ -177,8 +247,14 @@ object AppUpdater {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         context.startActivity(installIntent)
+    }
+
+    private fun apkFileNameForTag(tagName: String): String {
+        val safe = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return "glassos26-$safe.apk"
     }
 
     private fun isNewerVersion(remote: String, local: String): Boolean {
