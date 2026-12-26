@@ -91,6 +91,7 @@ val LocalIos26IconPackEnabled = compositionLocalOf { true }
 val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
 val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, Rect>?> { null }
 val LocalLandingIconEvent = compositionLocalOf<LandingIconEvent?> { null }
+val LocalLaunchingIconKey = compositionLocalOf<String?> { null }
 
 private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
@@ -133,6 +134,7 @@ fun IosAppIcon(
     val useIosPack = LocalIos26IconPackEnabled.current
     val boundsRegistry = LocalIconBoundsRegistry.current
     val landingEvent = LocalLandingIconEvent.current
+    val isLiftingOff = LocalLaunchingIconKey.current == app.key
     val liveType = remember(app.packageName, useIosPack) {
         if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
     }
@@ -193,6 +195,7 @@ fun IosAppIcon(
                 scaleX = combined
                 scaleY = combined
                 rotationZ = jiggleRotation
+                alpha = if (isLiftingOff) 0f else 1f
             }
             .combinedClickable(
                 interactionSource = interactionSource,
