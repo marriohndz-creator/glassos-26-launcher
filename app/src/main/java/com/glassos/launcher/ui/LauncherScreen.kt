@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -74,14 +75,14 @@ import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.system.rememberSystemSnapshot
-import com.glassos.launcher.ui.components.AppLaunchPopOverlay
-import com.glassos.launcher.ui.components.AppReturnFlybackOverlay
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
+import com.glassos.launcher.ui.components.IconLandingHaloOverlay
+import com.glassos.launcher.ui.components.LandingIconEvent
 import com.glassos.launcher.ui.components.LiquidGlassDockArea
-import com.glassos.launcher.ui.components.LocalHiddenIconKey
 import com.glassos.launcher.ui.components.LocalIconBoundsRegistry
 import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
+import com.glassos.launcher.ui.components.LocalLandingIconEvent
 import com.glassos.launcher.ui.components.LocalSystemSnapshot
 import com.glassos.launcher.ui.home.HomePageGrid
 import com.glassos.launcher.ui.library.AppLibraryPage
@@ -94,6 +95,7 @@ import com.glassos.launcher.ui.spotlight.SpotlightOverlay
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.viewmodel.LauncherViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
@@ -141,38 +143,49 @@ fun LauncherScreen(
 
     var isDraggingItem by remember { mutableStateOf(false) }
 
-    // Live bounds map of all Home/Dock icons so apps launched from Spotlight/Folders still fly back into their exact icon!
+    // Live root-coordinate registry of all Home & Dock icons
     val iconBoundsRegistry = remember { mutableMapOf<String, Rect>() }
 
-    // --- Full-screen App Open Pop-Up & App Close Return-to-Icon state ---
-    var launchingApp by remember { mutableStateOf<AppInfo?>(null) }
-    var launchingBounds by remember { mutableStateOf<Rect?>(null) }
-    var launchTrigger by remember { mutableIntStateOf(0) }
-    var launchProgress by remember { mutableFloatStateOf(0f) }
-
+    // --- Option A: Clean native icon-origin launch + calibrated SpringBoard return landing ---
     var lastLaunchedApp by remember { mutableStateOf<AppInfo?>(null) }
     var lastLaunchedBounds by remember { mutableStateOf<Rect?>(null) }
+    var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
-    var awaitingReturnFlyback by remember { mutableStateOf(false) }
-    var returnFlybackTrigger by remember { mutableIntStateOf(0) }
-    var returnProgress by remember { mutableFloatStateOf(0f) }
+    var landingTriggerId by remember { mutableIntStateOf(0) }
+    val springboardSettleScale = remember { Animatable(1f) }
+
+    // Synced pop-up progress for Folders, Haptic Touch, and App Library Categories
+    var folderPopProgress by remember { mutableFloatStateOf(0f) }
+    var menuPopProgress by remember { mutableFloatStateOf(0f) }
+    var categoryPopProgress by remember { mutableFloatStateOf(0f) }
+    val maxPopProgress = maxOf(folderPopProgress, menuPopProgress, categoryPopProgress)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    // Launcher actually went behind the opened app -> clear launch overlay & arm return flyback!
-                    if (awaitingReturnFlyback) {
+                    if (awaitingReturn) {
                         wentBackgroundAfterLaunch = true
                     }
-                    launchingApp = null
-                    launchProgress = 0f
+                    scope.launch { springboardSettleScale.snapTo(1f) }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (wentBackgroundAfterLaunch && lastLaunchedApp != null) {
                         wentBackgroundAfterLaunch = false
-                        awaitingReturnFlyback = false
-                        returnFlybackTrigger++
+                        awaitingReturn = false
+                        landingTriggerId++
+                        scope.launch {
+                            // Brief handoff wait so Pixel's system close reveals GlassOS 26 right as SpringBoard settles
+                            delay(110)
+                            springboardSettleScale.snapTo(1.085f)
+                            springboardSettleScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = 220f
+                                )
+                            )
+                        }
                     }
                 }
                 else -> Unit
@@ -196,7 +209,13 @@ fun LauncherScreen(
         state.folderPickerAppKey != null ||
         state.editingNoteWidgetId != null
 
-    // Smoothly return to Page 0 when pressing Home button/gesture while on Launcher
+    val hasNonPopOverlay = state.isSpotlightOpen ||
+        state.isWidgetGalleryOpen ||
+        state.isSettingsOpen ||
+        state.folderPickerAppKey != null ||
+        state.editingNoteWidgetId != null
+
+    // Smoothly return to Page 0 when pressing Home button/gesture while already on Launcher
     LaunchedEffect(homePressEvents) {
         homePressEvents.collect {
             viewModel.handleBackPress()
@@ -218,34 +237,25 @@ fun LauncherScreen(
         }
     }
 
-    val activeAppTransitionProgress = maxOf(launchProgress, returnProgress)
-
-    // Hardware blur activates ONLY while an overlay, pull, or app transition is active (0dp at idle = 0% battery cost!)
+    // Hardware blur stays 100% synced to pop-up flight progress (0dp at idle = 0% battery drain!)
     val targetBlur = when {
-        hasBlockingOverlay -> 22.dp
-        activeAppTransitionProgress > 0.04f -> (activeAppTransitionProgress * 16f).dp
+        hasNonPopOverlay -> 22.dp
+        maxPopProgress > 0.02f -> (maxPopProgress * 22f).dp
         pullProgress > 0.03f -> (pullProgress * 18f).dp
         else -> 0.dp
     }
     val animatedBlur by animateDpAsState(
         targetValue = targetBlur,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 280f),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f),
         label = "overlayBlur"
     )
-    val overlayHomeScale by animateFloatAsState(
-        targetValue = when {
-            state.openFolder != null || state.openCategoryLibrary != null -> 0.91f
-            state.contextMenuTarget != null -> 0.94f
-            state.isSpotlightOpen -> 0.95f
-            pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 260f),
-        label = "homeOverlayScale"
-    )
 
-    // Real iOS SpringBoard zoom: opening an app zooms Home IN (1.0 -> 1.14); closing zooms Home back OUT (1.14 -> 1.0)!
-    val springboardZoom = 1f + (activeAppTransitionProgress * 0.14f)
+    val overlayHomeScale = when {
+        state.isSpotlightOpen -> 0.95f
+        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.08f)
+        pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
+        else -> 1f
+    }
 
     val dockVisibility by animateFloatAsState(
         targetValue = if (isAppLibraryPage) 0f else 1f,
@@ -261,31 +271,32 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    // Hide the target icon cleanly while its full-screen glass card is launching out of it or flying back into it
-    val hiddenIconKey = when {
-        launchingApp != null && launchProgress > 0.01f -> launchingApp?.key
-        returnProgress > 0.04f -> lastLaunchedApp?.key
-        else -> null
+    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId) {
+        val app = lastLaunchedApp
+        if (app != null && landingTriggerId > 0) LandingIconEvent(app.key, landingTriggerId) else null
     }
 
-    val launchWithPopAndFlyback: (AppInfo, Rect?) -> Unit = { app, rect ->
-        if (launchingApp == null) {
-            val resolved = rect ?: iconBoundsRegistry[app.key]
-            launchingApp = app
-            launchingBounds = resolved
-            lastLaunchedApp = app
-            lastLaunchedBounds = resolved
-            awaitingReturnFlyback = true
-            wentBackgroundAfterLaunch = false
-            launchTrigger++
+    // Instant, zero-delay native clip-reveal app launch straight from exact boundsInRoot()
+    val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
+        val resolved = rect ?: iconBoundsRegistry[app.key]
+        lastLaunchedApp = app
+        lastLaunchedBounds = resolved
+        awaitingReturn = true
+        wentBackgroundAfterLaunch = false
+        scope.launch {
+            springboardSettleScale.animateTo(
+                targetValue = 1.055f,
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+            )
         }
+        viewModel.launchApp(app, view, resolved)
     }
 
     CompositionLocalProvider(
         LocalIos26IconPackEnabled provides settings.useIos26IconPack,
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
-        LocalHiddenIconKey provides hiddenIconKey,
+        LocalLandingIconEvent provides landingEvent,
         LocalOverscrollConfiguration provides null
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -306,7 +317,7 @@ fun LauncherScreen(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .graphicsLayer {
-                        val combinedScale = overlayHomeScale * springboardZoom
+                        val combinedScale = overlayHomeScale * springboardSettleScale.value
                         scaleX = combinedScale
                         scaleY = combinedScale
                         translationY = spotlightPullPx * 0.34f
@@ -475,7 +486,7 @@ fun LauncherScreen(
                 HorizontalPager(
                     state = pagerState,
                     flingBehavior = iosFlingBehavior,
-                    userScrollEnabled = !isDraggingItem && !hasBlockingOverlay && launchingApp == null,
+                    userScrollEnabled = !isDraggingItem && !hasBlockingOverlay,
                     beyondViewportPageCount = 1,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -506,7 +517,7 @@ fun LauncherScreen(
                             iconCache = viewModel.iconCache,
                             settings = settings,
                             isJiggleMode = state.isJiggleMode,
-                            onLaunchApp = launchWithPopAndFlyback,
+                            onLaunchApp = launchFromIcon,
                             onLongPressApp = { app, rect ->
                                 viewModel.showContextMenu(
                                     app = app,
@@ -532,11 +543,11 @@ fun LauncherScreen(
                                     BuiltInWidgetType.SMART_STACK -> viewModel.openSpotlight()
                                     BuiltInWidgetType.CLOCK -> {
                                         state.allApps.firstOrNull { it.packageName.contains("clock", ignoreCase = true) }
-                                            ?.let { launchWithPopAndFlyback(it, null) }
+                                            ?.let { launchFromIcon(it, null) }
                                     }
                                     BuiltInWidgetType.CALENDAR -> {
                                         state.allApps.firstOrNull { it.packageName.contains("calendar", ignoreCase = true) }
-                                            ?.let { launchWithPopAndFlyback(it, null) }
+                                            ?.let { launchFromIcon(it, null) }
                                     }
                                     BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
                                 }
@@ -555,7 +566,7 @@ fun LauncherScreen(
                             badgesByPackage = state.badgesByPackage,
                             enableBadges = settings.enableBadges,
                             enableHaptics = settings.enableHaptics,
-                            onLaunchApp = launchWithPopAndFlyback,
+                            onLaunchApp = launchFromIcon,
                             onLongPressApp = { app, rect ->
                                 viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                             },
@@ -582,7 +593,7 @@ fun LauncherScreen(
                         enableHaptics = settings.enableHaptics,
                         isJiggleMode = state.isJiggleMode,
                         onSearchPillClick = { viewModel.openSpotlight() },
-                        onLaunchApp = launchWithPopAndFlyback,
+                        onLaunchApp = launchFromIcon,
                         onLongPressApp = { app, rect ->
                             viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
@@ -595,7 +606,14 @@ fun LauncherScreen(
                 }
             }
 
-            // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER (origin-to-icon morph) ---
+            // --- OPTION A: SUBTLE LUMINOUS LANDING HALO ON CLOSED APP ICON ---
+            val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
+            IconLandingHaloOverlay(
+                targetBounds = returnTargetBounds,
+                triggerId = landingTriggerId
+            )
+
+            // --- OVERLAY 1: EXPANDED LIQUID GLASS FOLDER (Frame-0 origin-to-icon morph) ---
             val openFolderSlot = state.openFolder?.let { open ->
                 state.layout.pages.getOrNull(open.pageIndex)
                     ?.filterIsInstance<HomeItem.FolderSlot>()
@@ -613,11 +631,12 @@ fun LauncherScreen(
                 showLabels = settings.showLabels,
                 enableBadges = settings.enableBadges,
                 enableHaptics = settings.enableHaptics,
+                onProgressChanged = { p -> folderPopProgress = p },
                 onDismiss = { viewModel.closeFolder() },
                 onRename = { newName ->
                     state.openFolder?.let { viewModel.renameFolder(it.pageIndex, it.folderId, newName) }
                 },
-                onLaunchApp = launchWithPopAndFlyback,
+                onLaunchApp = launchFromIcon,
                 onLongPressApp = { app, rect ->
                     state.openFolder?.let { open ->
                         viewModel.showContextMenu(app, open.pageIndex, open.folderId, isInDock = false, sourceBounds = rect)
@@ -625,7 +644,7 @@ fun LauncherScreen(
                 }
             )
 
-            // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY (origin-to-pod morph) ---
+            // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY (Frame-0 origin-to-pod morph) ---
             val openCat = state.openCategoryLibrary
             val categoryApps = remember(openCat?.category, state.categorizedApps) {
                 state.categorizedApps.firstOrNull { it.first == openCat?.category }?.second.orEmpty()
@@ -641,8 +660,9 @@ fun LauncherScreen(
                 badgesByPackage = state.badgesByPackage,
                 enableBadges = settings.enableBadges,
                 enableHaptics = settings.enableHaptics,
+                onProgressChanged = { p -> categoryPopProgress = p },
                 onDismiss = { viewModel.openLibraryCategory(null) },
-                onLaunchApp = launchWithPopAndFlyback,
+                onLaunchApp = launchFromIcon,
                 onLongPressApp = { app, rect ->
                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                 }
@@ -665,19 +685,20 @@ fun LauncherScreen(
                 onQueryChange = { viewModel.updateSpotlightQuery(it) },
                 onRecordSearch = { viewModel.recordSpotlightSearch(it) },
                 onDismiss = { viewModel.closeSpotlight() },
-                onLaunchApp = launchWithPopAndFlyback,
+                onLaunchApp = launchFromIcon,
                 onLongPressApp = { app, rect ->
                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                 }
             )
 
-            // --- OVERLAY 4: HAPTIC TOUCH CONTEXT MENU (origin-to-icon morph) ---
+            // --- OVERLAY 4: HAPTIC TOUCH CONTEXT MENU (Frame-0 origin-to-icon morph) ---
             HapticTouchMenuOverlay(
                 target = state.contextMenuTarget,
                 iconCache = viewModel.iconCache,
                 iconStyle = settings.iconStyle,
                 tintColor = tintColor,
                 glassIntensity = settings.glassIntensity,
+                onProgressChanged = { p -> menuPopProgress = p },
                 onDismiss = { viewModel.dismissContextMenu() },
                 onShortcutClick = { sc -> viewModel.launchShortcut(sc) },
                 onEditHomeScreen = { viewModel.setJiggleMode(true) },
@@ -742,43 +763,6 @@ fun LauncherScreen(
                 onDismiss = { viewModel.setEditingNoteWidget(null) },
                 onSave = { newText ->
                     state.editingNoteWidgetId?.let { viewModel.updateWidgetNote(it, newText) }
-                }
-            )
-
-            // --- TOPMOST LAYER: FULL-SCREEN APP LAUNCH POP-UP (Icon -> Full Screen) ---
-            AppLaunchPopOverlay(
-                app = launchingApp,
-                sourceBounds = launchingBounds,
-                triggerId = launchTrigger,
-                iconCache = viewModel.iconCache,
-                iconStyle = settings.iconStyle,
-                tintColor = tintColor,
-                glassIntensity = settings.glassIntensity,
-                onProgressChanged = { p -> launchProgress = p },
-                onLaunchActivityNow = {
-                    launchingApp?.let { app ->
-                        viewModel.launchApp(app, view, launchingBounds)
-                    }
-                },
-                onFinished = {
-                    launchingApp = null
-                    launchProgress = 0f
-                }
-            )
-
-            // --- TOPMOST LAYER: FULL-SCREEN APP CLOSE FLYBACK (Full Screen -> Exact Icon) ---
-            val returnTargetBounds = lastLaunchedApp?.let { iconBoundsRegistry[it.key] } ?: lastLaunchedBounds
-            AppReturnFlybackOverlay(
-                app = lastLaunchedApp,
-                targetBounds = returnTargetBounds,
-                triggerId = returnFlybackTrigger,
-                iconCache = viewModel.iconCache,
-                iconStyle = settings.iconStyle,
-                tintColor = tintColor,
-                glassIntensity = settings.glassIntensity,
-                onProgressChanged = { p -> returnProgress = p },
-                onFinished = {
-                    returnProgress = 0f
                 }
             )
         }

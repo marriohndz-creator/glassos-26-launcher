@@ -49,17 +49,48 @@ class AppRepository(private val context: Context) {
             .toList()
     }
 
-    fun launchApp(app: AppInfo, sourceView: View? = null, sourceBounds: Rect? = null): Boolean {
+    /**
+     * Launches an app directly from the icon's exact bounds using Android's native
+     * clip-reveal animation (relative to sourceView) + exact screen-space sourceBounds.
+     */
+    fun launchApp(app: AppInfo, sourceView: View? = null, rootBounds: Rect? = null): Boolean {
         val service = launcherApps ?: return false
         val component = ComponentName(app.packageName, app.activityName)
-        val optionsBundle = ActivityOptions.makeCustomAnimation(
-            context,
-            android.R.anim.fade_in,
-            0
-        ).toBundle()
+
+        var screenBounds: Rect? = null
+        val optionsBundle = when {
+            sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
+                val loc = IntArray(2)
+                sourceView.getLocationOnScreen(loc)
+                screenBounds = Rect(
+                    rootBounds.left + loc[0],
+                    rootBounds.top + loc[1],
+                    rootBounds.right + loc[0],
+                    rootBounds.bottom + loc[1]
+                )
+                // makeClipRevealAnimation takes coordinates relative to sourceView (exact boundsInRoot!)
+                ActivityOptions.makeClipRevealAnimation(
+                    sourceView,
+                    rootBounds.left.coerceAtLeast(0),
+                    rootBounds.top.coerceAtLeast(0),
+                    rootBounds.width(),
+                    rootBounds.height()
+                ).toBundle()
+            }
+            sourceView != null -> {
+                ActivityOptions.makeClipRevealAnimation(
+                    sourceView,
+                    sourceView.width / 2,
+                    sourceView.height / 2,
+                    1,
+                    1
+                ).toBundle()
+            }
+            else -> null
+        }
 
         return runCatching {
-            service.startMainActivity(component, Process.myUserHandle(), sourceBounds, optionsBundle)
+            service.startMainActivity(component, Process.myUserHandle(), screenBounds, optionsBundle)
             true
         }.getOrElse {
             runCatching {

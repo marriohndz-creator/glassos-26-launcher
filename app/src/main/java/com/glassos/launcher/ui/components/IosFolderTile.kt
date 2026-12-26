@@ -53,7 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -159,7 +159,7 @@ fun IosFolderTile(
                 modifier = Modifier
                     .size(iconSize)
                     .onGloballyPositioned { coords ->
-                        val b = coords.boundsInWindow()
+                        val b = coords.boundsInRoot()
                         windowRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                     },
                 shape = FolderSquircleShape,
@@ -268,6 +268,7 @@ fun ExpandedFolderOverlay(
     showLabels: Boolean,
     enableBadges: Boolean,
     enableHaptics: Boolean,
+    onProgressChanged: (Float) -> Unit = {},
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
@@ -280,6 +281,7 @@ fun ExpandedFolderOverlay(
         target = folder,
         sourceBounds = sourceBounds,
         scrimMaxAlpha = 0.38f,
+        onProgressChanged = onProgressChanged,
         onDismiss = {
             if (folder != null && latestTitle.isNotBlank() && latestTitle != folder.name) {
                 onRename(latestTitle)

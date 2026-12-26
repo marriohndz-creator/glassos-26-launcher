@@ -56,7 +56,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -82,10 +82,15 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+data class LandingIconEvent(
+    val appKey: String,
+    val triggerId: Int
+)
+
 val LocalIos26IconPackEnabled = compositionLocalOf { true }
 val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
 val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, Rect>?> { null }
-val LocalHiddenIconKey = compositionLocalOf<String?> { null }
+val LocalLandingIconEvent = compositionLocalOf<LandingIconEvent?> { null }
 
 private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
@@ -104,7 +109,7 @@ fun rememberAppIconBitmap(app: AppInfo, iconCache: IconCache): ImageBitmap? {
 /**
  * Authentic iOS 26 app icon with Liquid Glass / Classic / Dark / Tinted rendering,
  * bundled iOS 26 Icon Pack, live dynamic Calendar & Clock tiles, spring press physics,
- * and zero-idle-cost Jiggle Mode.
+ * Option A elastic landing catch bounce, and zero-idle-cost Jiggle Mode.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -127,21 +132,37 @@ fun IosAppIcon(
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
     val boundsRegistry = LocalIconBoundsRegistry.current
-    val hiddenIconKey = LocalHiddenIconKey.current
-    val isTemporarilyHidden = hiddenIconKey == app.key
+    val landingEvent = LocalLandingIconEvent.current
     val liveType = remember(app.packageName, useIosPack) {
         if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
     }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val pressScale by animateFloatAsState(
         targetValue = if (isPressed) 0.87f else 1f,
         animationSpec = IosMotion.tapBounce(),
         label = "iconPressScale"
     )
 
-    var windowRect by remember { mutableStateOf<Rect?>(null) }
+    // Option A elastic landing catch on the exact icon of the app you just returned from
+    val catchScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    val landingTriggerForThisApp = if (landingEvent?.appKey == app.key) landingEvent.triggerId else 0
+    LaunchedEffect(landingTriggerForThisApp) {
+        if (landingTriggerForThisApp > 0) {
+            kotlinx.coroutines.delay(110)
+            catchScale.snapTo(1.22f)
+            catchScale.animateTo(
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.52f,
+                    stiffness = 280f
+                )
+            )
+        }
+    }
+
+    var rootRect by remember { mutableStateOf<Rect?>(null) }
 
     // Jiggle animation ONLY runs while isJiggleMode is true — 0% idle cost!
     val jiggleRotation = if (isJiggleMode) {
@@ -168,10 +189,10 @@ fun IosAppIcon(
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val combined = pressScale * catchScale.value
+                scaleX = combined
+                scaleY = combined
                 rotationZ = jiggleRotation
-                alpha = if (isTemporarilyHidden) 0f else 1f
             }
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -180,13 +201,13 @@ fun IosAppIcon(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
-                    onClick(windowRect)
+                    onClick(rootRect)
                 },
                 onLongClick = {
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
-                    onLongClick(windowRect)
+                    onLongClick(rootRect)
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -205,9 +226,9 @@ fun IosAppIcon(
                 size = iconSize,
                 liveIconType = liveType,
                 modifier = Modifier.onGloballyPositioned { coords ->
-                    val b = coords.boundsInWindow()
+                    val b = coords.boundsInRoot()
                     val r = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                    windowRect = r
+                    rootRect = r
                     if (r.width() > 0 && r.height() > 0) {
                         boundsRegistry?.put(app.key, r)
                     }

@@ -48,7 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -247,7 +247,7 @@ private fun CategoryPod(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .onGloballyPositioned { coords ->
-                    val b = coords.boundsInWindow()
+                    val b = coords.boundsInRoot()
                     podBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                 },
             shape = RoundedCornerShape(30.dp),
@@ -358,7 +358,7 @@ private fun PodIconSlot(
                 liveIconType = liveType,
                 modifier = Modifier
                     .onGloballyPositioned { coords ->
-                        val b = coords.boundsInWindow()
+                        val b = coords.boundsInRoot()
                         tileRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                     }
                     .clickable(
@@ -544,6 +544,7 @@ fun ExpandedCategoryOverlay(
     badgesByPackage: Map<String, Int>,
     enableBadges: Boolean,
     enableHaptics: Boolean,
+    onProgressChanged: (Float) -> Unit = {},
     onDismiss: () -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     onLongPressApp: (AppInfo, Rect?) -> Unit
@@ -552,6 +553,7 @@ fun ExpandedCategoryOverlay(
         target = category,
         sourceBounds = sourceBounds,
         scrimMaxAlpha = 0.42f,
+        onProgressChanged = onProgressChanged,
         onDismiss = onDismiss
     ) { activeCategory, _ ->
         Column(

@@ -52,6 +52,7 @@ fun HapticTouchMenuOverlay(
     iconStyle: IconStyle,
     tintColor: Color,
     glassIntensity: Float,
+    onProgressChanged: (Float) -> Unit = {},
     onDismiss: () -> Unit,
     onShortcutClick: (AppShortcutItem) -> Unit,
     onEditHomeScreen: () -> Unit,
@@ -67,6 +68,7 @@ fun HapticTouchMenuOverlay(
         target = target,
         sourceBounds = target?.sourceBounds,
         scrimMaxAlpha = 0.36f,
+        onProgressChanged = onProgressChanged,
         onDismiss = onDismiss
     ) { activeTarget, _ ->
         val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
