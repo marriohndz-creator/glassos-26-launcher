@@ -40,7 +40,6 @@ import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassKind
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
-import com.glassos.launcher.ui.theme.rememberLiquidTouchOpticalState
 
 /**
  * Iconic iOS 26 floating Liquid Glass Dock + smart morphing Search/Page-Dots optical lens pill above it.
@@ -66,8 +65,6 @@ fun LiquidGlassDockArea(
     onRemoveFromDock: (AppInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillTouch = rememberLiquidTouchOpticalState()
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -75,24 +72,20 @@ fun LiquidGlassDockArea(
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Smart iOS 26 Lens Pill: magnifies & refracts background, dents optically under finger!
+        // Smart iOS 26 Lens Pill: clear glass capsule
         val showDots = isScrollingPages || !showSearchPill
         LiquidGlassSurface(
             modifier = Modifier
                 .liquidPress(
                     shape = CircleShape,
                     haptic = enableHaptics,
-                    opticalTouch = pillTouch,
                     onClick = onSearchPillClick
                 )
                 .height(27.dp),
             shape = CircleShape,
             intensity = glassIntensity + 0.06f,
             elevation = 8.dp,
-            bezelScale = 1.22f,
-            kind = LiquidGlassKind.LENS,
-            causticGlow = true,
-            touchState = pillTouch
+            kind = LiquidGlassKind.LENS
         ) {
             AnimatedContent(
                 targetState = showDots,
@@ -151,7 +144,7 @@ fun LiquidGlassDockArea(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Floating iOS 26 Liquid Glass Dock Capsule (Snell + Fresnel + TIR + live parallax + caustic aura)
+        // Floating iOS 26 Liquid Glass Dock Capsule
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -159,8 +152,7 @@ fun LiquidGlassDockArea(
             shape = RoundedCornerShape(30.dp),
             intensity = (glassIntensity + 0.10f).coerceAtMost(1f),
             elevation = 16.dp,
-            bezelScale = 1.24f,
-            causticGlow = true
+            bezelScale = 1.1f
         ) {
             Row(
                 modifier = Modifier

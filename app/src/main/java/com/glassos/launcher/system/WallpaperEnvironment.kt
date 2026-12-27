@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.BitmapShader
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Composable
@@ -32,25 +33,44 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
 
 private const val CUSTOM_WALLPAPER_FILENAME = "glassos_custom_wallpaper.jpg"
 
 /**
- * Cached GPU-ready BitmapShaders for real-time Android 13+ AGSL Snell's-law refraction:
- * - [refractShader]: lightly softened (radius ~2) vibrant wallpaper so curved bevels physically bend
- *   recognizable shapes & highlights and split RGB channels like real iOS 26 Liquid Glass.
- * - [frostedShader]: deeply diffused vibrant wallpaper for thick sheets, menus, and high-blur cards.
+ * The wallpaper prefiltered at two blur levels for the glass shaders:
+ * - clear: about half screen resolution with a very light blur, for crisp refraction at the bezel.
+ * - frost: a wide, smooth blur for the body of the glass.
+ *
+ * [sourceWidth] x [sourceHeight] is the image the launcher shows, so the crop can be reproduced exactly.
  */
 @Immutable
 data class BackdropShaderPack(
-    val blurredImage: ImageBitmap,
-    val refractShader: BitmapShader,
-    val refractWidth: Float,
-    val refractHeight: Float,
-    val frostedShader: BitmapShader,
-    val frostedWidth: Float,
-    val frostedHeight: Float
-)
+    val sourceWidth: Float,
+    val sourceHeight: Float,
+    val clearShader: BitmapShader,
+    val clearWidth: Float,
+    val clearHeight: Float,
+    val frostBitmap: Bitmap,
+    val frostShader: BitmapShader,
+    val frostWidth: Float,
+    val frostHeight: Float
+) {
+    /**
+     * Writes (scaleX, scaleY, offsetX, offsetY) so that `uv = root * scale + offset` is the normalized
+     * wallpaper coordinate shown at a root pixel. Inverts what LauncherScreen does to the Image:
+     * ContentScale.Crop centred in the root, scaled around the centre, then shifted by the parallax.
+     */
+    fun mapFromRoot(rootWidth: Float, rootHeight: Float, wallScale: Float, shiftX: Float, out: FloatArray) {
+        val crop = maxOf(rootWidth / sourceWidth, rootHeight / sourceHeight)
+        val shownW = sourceWidth * crop * wallScale
+        val shownH = sourceHeight * crop * wallScale
+        out[0] = 1f / shownW
+        out[1] = 1f / shownH
+        out[2] = 0.5f - (rootWidth * 0.5f + shiftX) / shownW
+        out[3] = 0.5f - (rootHeight * 0.5f) / shownH
+    }
+}
 
 /**
  * Live ambient optical environment extracted from the user's Pixel wallpaper or gallery photo.
@@ -63,7 +83,6 @@ data class WallpaperEnvironment(
     val tertiary: Color = Color(0xFF214070),
     val isLightWallpaper: Boolean = false,
     val customWallpaperBitmap: ImageBitmap? = null,
-    val blurredBackdrop: ImageBitmap? = null,
     val shaderPack: BackdropShaderPack? = null
 )
 
@@ -100,31 +119,41 @@ object CustomWallpaperStorage {
     }
 }
 
+private fun scaledToCover(source: Bitmap, coverWidth: Int, coverHeight: Int): Bitmap {
+    // Sized by the visible crop, so landscape photos keep the same detail as portrait ones
+    val scale = maxOf(coverWidth / source.width.toFloat(), coverHeight / source.height.toFloat())
+        .coerceAtMost(1f)
+    val w = (source.width * scale).roundToInt().coerceIn(1, 4096)
+    val h = (source.height * scale).roundToInt().coerceIn(1, 4096)
+    return Bitmap.createScaledBitmap(source, w, h, true)
+}
+
+private fun linearShader(bitmap: Bitmap): BitmapShader =
+    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        // Explicit: inside a RuntimeShader the default follows the paint and can sample as blocks
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            filterMode = BitmapShader.FILTER_MODE_LINEAR
+        }
+    }
+
 private fun buildBackdropShaderPack(source: Bitmap): BackdropShaderPack {
-    val aspect = source.height.toFloat() / source.width.coerceAtLeast(1)
-
-    // Lightly softened vibrant layer for Snell's-law optical bevel bending & RGB chromatic split
-    val refW = 260
-    val refH = (refW * aspect).toInt().coerceIn(320, 580)
-    val refBase = Bitmap.createScaledBitmap(source, refW, refH, true)
-    val refBmp = fastVibrantBlur(refBase, radius = 3, saturation = 1.46f)
-    if (refBmp !== refBase) refBase.recycle()
-
-    // Deeply frosted vibrant layer for sheets, folders, and thick glass surfaces
-    val frostW = 190
-    val frostH = (frostW * aspect).toInt().coerceIn(240, 440)
-    val frostBase = Bitmap.createScaledBitmap(source, frostW, frostH, true)
-    val frostBmp = fastVibrantBlur(frostBase, radius = 14, saturation = 1.38f)
-    if (frostBmp !== frostBase) frostBase.recycle()
+    val clearBase = scaledToCover(source, 540, 1200)
+    val clear = vibrantBlur(clearBase, radius = 1, saturation = 1.10f)
+    val frostBase = scaledToCover(clearBase, 216, 480)
+    val frost = vibrantBlur(frostBase, radius = 4, saturation = 1.25f)
+    if (frostBase !== clearBase) frostBase.recycle()
+    if (clearBase !== source) clearBase.recycle()
 
     return BackdropShaderPack(
-        blurredImage = frostBmp.asImageBitmap(),
-        refractShader = BitmapShader(refBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),
-        refractWidth = refBmp.width.toFloat(),
-        refractHeight = refBmp.height.toFloat(),
-        frostedShader = BitmapShader(frostBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),
-        frostedWidth = frostBmp.width.toFloat(),
-        frostedHeight = frostBmp.height.toFloat()
+        sourceWidth = source.width.toFloat(),
+        sourceHeight = source.height.toFloat(),
+        clearShader = linearShader(clear),
+        clearWidth = clear.width.toFloat(),
+        clearHeight = clear.height.toFloat(),
+        frostBitmap = frost,
+        frostShader = linearShader(frost),
+        frostWidth = frost.width.toFloat(),
+        frostHeight = frost.height.toFloat()
     )
 }
 
@@ -147,7 +176,7 @@ fun rememberWallpaperEnvironment(
         )
     }
     var customLoaded by remember { mutableStateOf<Triple<ImageBitmap, BackdropShaderPack, WallpaperEnvironment>?>(null) }
-    var nonCustomPack by remember { mutableStateOf<BackdropShaderPack?>(null) }
+    var builtInPack by remember { mutableStateOf<BackdropShaderPack?>(null) }
 
     // Event-driven listener: fires ONLY when user changes their Pixel system wallpaper (0% idle battery!)
     DisposableEffect(wallpaperManager) {
@@ -182,38 +211,21 @@ fun rememberWallpaperEnvironment(
         }
     }
 
-    // Load bundled iOS 26 GPU refraction pack or best-effort system wallpaper pack
-    LaunchedEffect(useBuiltInIosWallpaper, useCustomWallpaper, systemPalette.primary) {
-        if (useCustomWallpaper) {
-            nonCustomPack = null
-            return@LaunchedEffect
-        }
-        nonCustomPack = withContext(Dispatchers.Default) {
-            if (useBuiltInIosWallpaper) {
+    // Only wallpapers the launcher draws itself can be sampled. The system one cannot: since Android 13
+    // WallpaperManager returns the factory image or throws, so sampling it would refract the wrong picture.
+    LaunchedEffect(useBuiltInIosWallpaper, useCustomWallpaper) {
+        builtInPack = if (useBuiltInIosWallpaper && !useCustomWallpaper) {
+            withContext(Dispatchers.Default) {
                 buildIosWallpaperShaderPack(context.resources, R.drawable.ios26_wallpaper)
-            } else {
-                runCatching {
-                    val drawable = wallpaperManager?.peekDrawable() ?: return@runCatching null
-                    val w = 260
-                    val h = 540
-                    val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    val c = Canvas(raw)
-                    drawable.setBounds(0, 0, w, h)
-                    drawable.draw(c)
-                    val pack = buildBackdropShaderPack(raw)
-                    raw.recycle()
-                    pack
-                }.getOrNull()
             }
-        }
+        } else null
     }
 
-    return remember(useBuiltInIosWallpaper, useCustomWallpaper, customLoaded, systemPalette, nonCustomPack) {
+    return remember(useBuiltInIosWallpaper, useCustomWallpaper, customLoaded, systemPalette, builtInPack) {
         val loadedCustom = customLoaded
         when {
             useCustomWallpaper && loadedCustom != null -> loadedCustom.third.copy(
                 customWallpaperBitmap = loadedCustom.first,
-                blurredBackdrop = loadedCustom.second.blurredImage,
                 shaderPack = loadedCustom.second
             )
             useBuiltInIosWallpaper -> WallpaperEnvironment(
@@ -221,13 +233,9 @@ fun rememberWallpaperEnvironment(
                 secondary = Color(0xFF5FC3F0),
                 tertiary = Color(0xFF173566),
                 isLightWallpaper = false,
-                blurredBackdrop = nonCustomPack?.blurredImage,
-                shaderPack = nonCustomPack
+                shaderPack = builtInPack
             )
-            else -> systemPalette.copy(
-                blurredBackdrop = nonCustomPack?.blurredImage,
-                shaderPack = nonCustomPack
-            )
+            else -> systemPalette
         }
     }
 }
@@ -294,14 +302,14 @@ private fun buildIosWallpaperShaderPack(
     }.getOrNull()
 }
 
-private fun fastVibrantBlur(src: Bitmap, radius: Int, saturation: Float = 1.38f): Bitmap {
+private fun vibrantBlur(src: Bitmap, radius: Int, saturation: Float): Bitmap {
     val w = src.width
     val h = src.height
     val pixels = IntArray(w * h)
     src.getPixels(pixels, 0, w, 0, 0, w, h)
     val temp = IntArray(w * h)
 
-    repeat(2) {
+    repeat(3) {
         boxBlurHorizontal(pixels, temp, w, h, radius)
         boxBlurVertical(temp, pixels, w, h, radius)
     }
@@ -309,7 +317,7 @@ private fun fastVibrantBlur(src: Bitmap, radius: Int, saturation: Float = 1.38f)
     val blurred = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     blurred.setPixels(pixels, 0, w, 0, 0, w, h)
 
-    // Apple vibrancy boost (1.38-1.46x saturation) matching Liquid Glass optical saturation
+    // Slight vibrancy so the blur does not look washed out next to the sharp wallpaper
     val vibrant = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(vibrant)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -75,7 +75,6 @@ import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.theme.DefaultSquircleShape
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
-import com.glassos.launcher.ui.theme.liquidGlass
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
@@ -330,7 +329,7 @@ fun IosAppIcon(
 /**
  * Pure squircle icon tile with studio-grade Apple iOS 26 material craft:
  * - Natural (default): razor-sharp full-bleed squircle, zero clunky borders, soft ambient depth.
- * - Cristal 26: refined optical frosted glass edge & subtle inner refraction.
+ * - Cristal 26: slightly translucent artwork with a glass rim.
  * - Dark / Tinted: authentic deep obsidian & high-contrast monochrome glass.
  */
 @Composable
@@ -405,8 +404,8 @@ fun IosIconTile(
             IconStyle.LIQUID_GLASS -> Brush.linearGradient(
                 0.0f to Color.White.copy(alpha = 0.62f),
                 0.40f to Color.White.copy(alpha = 0.12f),
-                0.76f to tintColor.copy(alpha = 0.18f),
-                1.0f to Color.White.copy(alpha = 0.36f)
+                0.70f to Color.White.copy(alpha = 0.10f),
+                1.0f to Color.White.copy(alpha = 0.38f)
             )
             IconStyle.TINTED -> Brush.linearGradient(
                 0.0f to tintColor.copy(alpha = 0.56f),
@@ -420,27 +419,17 @@ fun IosIconTile(
         }
     }
 
-    val glassTileModifier = if (iconStyle == IconStyle.LIQUID_GLASS) {
-        Modifier.liquidGlass(
+    // Icons are never lenses: the artwork stays flat and sharp, and "Cristal" is only a lighter tile
+    // with a glass rim. This also saves one shader per icon.
+    val glassTileModifier = Modifier
+        .shadow(
+            elevation = 3.dp,
             shape = DefaultSquircleShape,
-            intensity = glassIntensity,
-            tint = tintColor,
-            elevation = 6.dp,
-            bezelScale = 0.92f,
-            kind = com.glassos.launcher.ui.theme.LiquidGlassKind.LENS,
-            causticGlow = true
+            ambientColor = Color.Black.copy(alpha = 0.20f),
+            spotColor = Color.Black.copy(alpha = 0.28f)
         )
-    } else {
-        Modifier
-            .shadow(
-                elevation = 3.dp,
-                shape = DefaultSquircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.20f),
-                spotColor = Color.Black.copy(alpha = 0.28f)
-            )
-            .clip(DefaultSquircleShape)
-            .background(tileBackground)
-    }
+        .clip(DefaultSquircleShape)
+        .background(tileBackground)
 
     Box(
         modifier = modifier
@@ -449,9 +438,9 @@ fun IosIconTile(
             .drawWithCache {
                 val topOpticalSheen = when (iconStyle) {
                     IconStyle.LIQUID_GLASS -> Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.20f),
-                        0.34f to Color.White.copy(alpha = 0.02f),
-                        1.0f to Color.White.copy(alpha = 0.06f)
+                        0.0f to Color.White.copy(alpha = 0.10f),
+                        0.40f to Color.Transparent,
+                        1.0f to Color.Transparent
                     )
                     IconStyle.TINTED -> Brush.verticalGradient(
                         0.0f to tintColor.copy(alpha = 0.16f),
@@ -472,18 +461,15 @@ fun IosIconTile(
                     }
                 }
             }
-            .then(
-                if (iconStyle != IconStyle.LIQUID_GLASS) {
-                    Modifier.border(
-                        width = when (iconStyle) {
-                            IconStyle.TINTED -> 0.65.dp
-                            IconStyle.DARK -> 0.55.dp
-                            else -> 0.45.dp
-                        },
-                        brush = borderBrush,
-                        shape = DefaultSquircleShape
-                    )
-                } else Modifier
+            .border(
+                width = when (iconStyle) {
+                    IconStyle.LIQUID_GLASS -> 0.8.dp
+                    IconStyle.TINTED -> 0.65.dp
+                    IconStyle.DARK -> 0.55.dp
+                    IconStyle.CLASSIC -> 0.45.dp
+                },
+                brush = borderBrush,
+                shape = DefaultSquircleShape
             ),
         contentAlignment = Alignment.Center
     ) {
