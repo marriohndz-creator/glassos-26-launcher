@@ -563,7 +563,7 @@ private fun LiveCalendarIconTile(iconStyle: IconStyle, tintColor: Color, size: D
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = (size.value * 0.11f).dp),
+                .padding(top = (size.value * 0.03f).dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
