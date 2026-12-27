@@ -109,6 +109,7 @@ import com.glassos.launcher.ui.sheets.WidgetGalleryOverlay
 import com.glassos.launcher.ui.spotlight.SpotlightOverlay
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
+import com.glassos.launcher.ui.theme.liquidPress
 import com.glassos.launcher.viewmodel.LauncherViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -535,8 +536,12 @@ fun LauncherScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LiquidGlassSurface(
                                     modifier = Modifier
-                                        .height(34.dp)
-                                        .clickable { viewModel.setWidgetGalleryOpen(true) },
+                                        .liquidPress(
+                                            shape = CircleShape,
+                                            haptic = state.layout.settings.enableHaptics,
+                                            onClick = { viewModel.setWidgetGalleryOpen(true) }
+                                        )
+                                        .height(34.dp),
                                     shape = CircleShape,
                                     intensity = 0.72f
                                 ) {
@@ -562,8 +567,12 @@ fun LauncherScreen(
 
                                 LiquidGlassSurface(
                                     modifier = Modifier
-                                        .height(34.dp)
-                                        .clickable { viewModel.setSettingsOpen(true) },
+                                        .liquidPress(
+                                            shape = CircleShape,
+                                            haptic = state.layout.settings.enableHaptics,
+                                            onClick = { viewModel.setSettingsOpen(true) }
+                                        )
+                                        .height(34.dp),
                                     shape = CircleShape,
                                     intensity = 0.72f
                                 ) {
@@ -590,8 +599,12 @@ fun LauncherScreen(
 
                             LiquidGlassSurface(
                                 modifier = Modifier
-                                    .height(34.dp)
-                                    .clickable { viewModel.setJiggleMode(false) },
+                                    .liquidPress(
+                                        shape = CircleShape,
+                                        haptic = state.layout.settings.enableHaptics,
+                                        onClick = { viewModel.setJiggleMode(false) }
+                                    )
+                                    .height(34.dp),
                                 shape = CircleShape,
                                 intensity = 0.78f
                             ) {

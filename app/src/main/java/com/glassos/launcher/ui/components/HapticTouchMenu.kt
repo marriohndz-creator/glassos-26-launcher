@@ -2,7 +2,6 @@ package com.glassos.launcher.ui.components
 
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -331,7 +330,7 @@ private fun <T> AnchoredPopupScaffold(
             activeBounds = sourceBounds
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.lensLift()
             ) {
                 onProgressChanged(value)
             }
@@ -339,7 +338,7 @@ private fun <T> AnchoredPopupScaffold(
         } else if (renderedTarget != null) {
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.liquidPress()
             ) {
                 onProgressChanged(value)
             }

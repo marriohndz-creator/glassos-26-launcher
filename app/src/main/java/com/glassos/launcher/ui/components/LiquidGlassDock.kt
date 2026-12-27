@@ -1,17 +1,12 @@
 package com.glassos.launcher.ui.components
 
 import android.graphics.Rect
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,13 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +38,7 @@ import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
+import com.glassos.launcher.ui.theme.liquidPress
 
 /**
  * Iconic iOS 26 floating Liquid Glass Dock + smart morphing Search/Page-Dots pill above it.
@@ -71,15 +64,6 @@ fun LiquidGlassDockArea(
     onRemoveFromDock: (AppInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val view = LocalView.current
-    val pillInteraction = remember { MutableInteractionSource() }
-    val pillPressed by pillInteraction.collectIsPressedAsState()
-    val pillScale by animateFloatAsState(
-        targetValue = if (pillPressed) 0.92f else 1f,
-        animationSpec = IosMotion.tapBounce(),
-        label = "searchPillScale"
-    )
-
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -91,23 +75,15 @@ fun LiquidGlassDockArea(
         val showDots = isScrollingPages || !showSearchPill
         LiquidGlassSurface(
             modifier = Modifier
-                .graphicsLayer {
-                    scaleX = pillScale
-                    scaleY = pillScale
-                }
-                .height(26.dp)
-                .clickable(
-                    interactionSource = pillInteraction,
-                    indication = null,
-                    onClick = {
-                        if (enableHaptics) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
-                        onSearchPillClick()
-                    }
-                ),
+                .liquidPress(
+                    shape = CircleShape,
+                    haptic = enableHaptics,
+                    onClick = onSearchPillClick
+                )
+                .height(27.dp),
             shape = CircleShape,
-            intensity = glassIntensity + 0.08f
+            intensity = glassIntensity + 0.08f,
+            bezelScale = 1.15f
         ) {
             AnimatedContent(
                 targetState = showDots,
@@ -121,7 +97,7 @@ fun LiquidGlassDockArea(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.height(26.dp)
+                        modifier = Modifier.height(27.dp)
                     ) {
                         for (i in 0 until pageCount) {
                             val selected = i == currentPage
@@ -144,18 +120,18 @@ fun LiquidGlassDockArea(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.height(26.dp)
+                        modifier = Modifier.height(27.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Buscar",
-                            tint = Color.White.copy(alpha = 0.92f),
+                            tint = Color.White.copy(alpha = 0.94f),
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Buscar",
-                            color = Color.White.copy(alpha = 0.94f),
+                            color = Color.White.copy(alpha = 0.96f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -166,14 +142,15 @@ fun LiquidGlassDockArea(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Floating iOS 26 Liquid Glass Dock Capsule (sleek 30dp radius, 58dp icons)
+        // Floating iOS 26 Liquid Glass Dock Capsule (sleek 30dp radius, 58dp icons, Snell optical bevel)
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
             shape = RoundedCornerShape(30.dp),
             intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
-            elevation = 14.dp
+            elevation = 14.dp,
+            bezelScale = 1.18f
         ) {
             Row(
                 modifier = Modifier

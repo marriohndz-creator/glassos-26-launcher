@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -34,8 +36,25 @@ import java.io.FileOutputStream
 private const val CUSTOM_WALLPAPER_FILENAME = "glassos_custom_wallpaper.jpg"
 
 /**
+ * Cached GPU-ready BitmapShaders for real-time Android 13+ AGSL Snell's-law refraction:
+ * - [refractShader]: lightly softened (radius ~2) vibrant wallpaper so curved bevels physically bend
+ *   recognizable shapes & highlights and split RGB channels like real iOS 26 Liquid Glass.
+ * - [frostedShader]: deeply diffused vibrant wallpaper for thick sheets, menus, and high-blur cards.
+ */
+@Immutable
+data class BackdropShaderPack(
+    val blurredImage: ImageBitmap,
+    val refractShader: BitmapShader,
+    val refractWidth: Float,
+    val refractHeight: Float,
+    val frostedShader: BitmapShader,
+    val frostedWidth: Float,
+    val frostedHeight: Float
+)
+
+/**
  * Live ambient optical environment extracted from the user's Pixel wallpaper or gallery photo.
- * Powers real cropped backdrop blur, luminous iOS 26 Liquid Glass color vibrancy, and adaptive contrast.
+ * Powers real GPU Snell's-law refraction, luminous iOS 26 Liquid Glass vibrancy, and adaptive contrast.
  */
 @Immutable
 data class WallpaperEnvironment(
@@ -44,7 +63,8 @@ data class WallpaperEnvironment(
     val tertiary: Color = Color(0xFF214070),
     val isLightWallpaper: Boolean = false,
     val customWallpaperBitmap: ImageBitmap? = null,
-    val blurredBackdrop: ImageBitmap? = null
+    val blurredBackdrop: ImageBitmap? = null,
+    val shaderPack: BackdropShaderPack? = null
 )
 
 val LocalWallpaperEnv = compositionLocalOf { WallpaperEnvironment() }
@@ -80,6 +100,34 @@ object CustomWallpaperStorage {
     }
 }
 
+private fun buildBackdropShaderPack(source: Bitmap): BackdropShaderPack {
+    val aspect = source.height.toFloat() / source.width.coerceAtLeast(1)
+
+    // Lightly softened vibrant layer for Snell's-law optical bevel bending & RGB chromatic split
+    val refW = 260
+    val refH = (refW * aspect).toInt().coerceIn(320, 580)
+    val refBase = Bitmap.createScaledBitmap(source, refW, refH, true)
+    val refBmp = fastVibrantBlur(refBase, radius = 3, saturation = 1.46f)
+    if (refBmp !== refBase) refBase.recycle()
+
+    // Deeply frosted vibrant layer for sheets, folders, and thick glass surfaces
+    val frostW = 190
+    val frostH = (frostW * aspect).toInt().coerceIn(240, 440)
+    val frostBase = Bitmap.createScaledBitmap(source, frostW, frostH, true)
+    val frostBmp = fastVibrantBlur(frostBase, radius = 14, saturation = 1.38f)
+    if (frostBmp !== frostBase) frostBase.recycle()
+
+    return BackdropShaderPack(
+        blurredImage = frostBmp.asImageBitmap(),
+        refractShader = BitmapShader(refBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),
+        refractWidth = refBmp.width.toFloat(),
+        refractHeight = refBmp.height.toFloat(),
+        frostedShader = BitmapShader(frostBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),
+        frostedWidth = frostBmp.width.toFloat(),
+        frostedHeight = frostBmp.height.toFloat()
+    )
+}
+
 @Composable
 fun rememberWallpaperEnvironment(
     useBuiltInIosWallpaper: Boolean,
@@ -98,8 +146,8 @@ fun rememberWallpaperEnvironment(
             )
         )
     }
-    var customPair by remember { mutableStateOf<Triple<ImageBitmap?, ImageBitmap?, WallpaperEnvironment>?>(null) }
-    var nonCustomBlur by remember { mutableStateOf<ImageBitmap?>(null) }
+    var customLoaded by remember { mutableStateOf<Triple<ImageBitmap, BackdropShaderPack, WallpaperEnvironment>?>(null) }
+    var nonCustomPack by remember { mutableStateOf<BackdropShaderPack?>(null) }
 
     // Event-driven listener: fires ONLY when user changes their Pixel system wallpaper (0% idle battery!)
     DisposableEffect(wallpaperManager) {
@@ -116,71 +164,70 @@ fun rememberWallpaperEnvironment(
         }
     }
 
-    // Load user's chosen Gallery Photo + its vibrant blurred backdrop + palette
+    // Load user's chosen Gallery Photo + GPU refraction/frosted shader pack + live palette
     LaunchedEffect(useCustomWallpaper, customWallpaperVersion) {
         if (!useCustomWallpaper) {
-            customPair = null
+            customLoaded = null
             return@LaunchedEffect
         }
-        customPair = withContext(Dispatchers.Default) {
+        customLoaded = withContext(Dispatchers.Default) {
             val f = CustomWallpaperStorage.file(context)
             if (!f.exists()) return@withContext null
             runCatching {
                 val full = BitmapFactory.decodeFile(f.absolutePath) ?: return@runCatching null
                 val palette = samplePaletteFromBitmap(full)
-                val targetW = 190
-                val targetH = ((full.height.toFloat() / full.width.coerceAtLeast(1)) * targetW)
-                    .toInt()
-                    .coerceIn(240, 440)
-                val tiny = Bitmap.createScaledBitmap(full, targetW, targetH, true)
-                val blurred = fastVibrantBlur(tiny, radius = 14)
-                if (blurred !== tiny) tiny.recycle()
-                Triple(full.asImageBitmap(), blurred.asImageBitmap(), palette)
+                val pack = buildBackdropShaderPack(full)
+                Triple(full.asImageBitmap(), pack, palette)
             }.getOrNull()
         }
     }
 
-    // Load bundled iOS 26 blur or best-effort system wallpaper blur
+    // Load bundled iOS 26 GPU refraction pack or best-effort system wallpaper pack
     LaunchedEffect(useBuiltInIosWallpaper, useCustomWallpaper, systemPalette.primary) {
         if (useCustomWallpaper) {
-            nonCustomBlur = null
+            nonCustomPack = null
             return@LaunchedEffect
         }
-        nonCustomBlur = withContext(Dispatchers.Default) {
+        nonCustomPack = withContext(Dispatchers.Default) {
             if (useBuiltInIosWallpaper) {
-                buildBlurredIosWallpaper(context.resources, R.drawable.ios26_wallpaper)
+                buildIosWallpaperShaderPack(context.resources, R.drawable.ios26_wallpaper)
             } else {
                 runCatching {
                     val drawable = wallpaperManager?.peekDrawable() ?: return@runCatching null
-                    val w = 180
-                    val h = 380
+                    val w = 260
+                    val h = 540
                     val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     val c = Canvas(raw)
                     drawable.setBounds(0, 0, w, h)
                     drawable.draw(c)
-                    val blurred = fastVibrantBlur(raw, radius = 13)
-                    if (blurred !== raw) raw.recycle()
-                    blurred.asImageBitmap()
+                    val pack = buildBackdropShaderPack(raw)
+                    raw.recycle()
+                    pack
                 }.getOrNull()
             }
         }
     }
 
-    return remember(useBuiltInIosWallpaper, useCustomWallpaper, customPair, systemPalette, nonCustomBlur) {
-        val loadedCustom = customPair
+    return remember(useBuiltInIosWallpaper, useCustomWallpaper, customLoaded, systemPalette, nonCustomPack) {
+        val loadedCustom = customLoaded
         when {
             useCustomWallpaper && loadedCustom != null -> loadedCustom.third.copy(
                 customWallpaperBitmap = loadedCustom.first,
-                blurredBackdrop = loadedCustom.second
+                blurredBackdrop = loadedCustom.second.blurredImage,
+                shaderPack = loadedCustom.second
             )
             useBuiltInIosWallpaper -> WallpaperEnvironment(
                 primary = Color(0xFF2A62B0),
                 secondary = Color(0xFF5FC3F0),
                 tertiary = Color(0xFF173566),
                 isLightWallpaper = false,
-                blurredBackdrop = nonCustomBlur
+                blurredBackdrop = nonCustomPack?.blurredImage,
+                shaderPack = nonCustomPack
             )
-            else -> systemPalette.copy(blurredBackdrop = nonCustomBlur)
+            else -> systemPalette.copy(
+                blurredBackdrop = nonCustomPack?.blurredImage,
+                shaderPack = nonCustomPack
+            )
         }
     }
 }
@@ -231,26 +278,23 @@ private fun extractFromWallpaperColors(colors: WallpaperColors?): WallpaperEnvir
     )
 }
 
-private fun buildBlurredIosWallpaper(resources: android.content.res.Resources, resId: Int): ImageBitmap? {
+private fun buildIosWallpaperShaderPack(
+    resources: android.content.res.Resources,
+    resId: Int
+): BackdropShaderPack? {
     return runCatching {
         val opts = BitmapFactory.Options().apply {
-            inSampleSize = 4
+            inSampleSize = 2
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeResource(resources, resId, opts) ?: return@runCatching null
-        val targetW = 190
-        val targetH = ((decoded.height.toFloat() / decoded.width.coerceAtLeast(1)) * targetW)
-            .toInt()
-            .coerceIn(240, 440)
-        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-        if (scaled !== decoded) decoded.recycle()
-        val blurred = fastVibrantBlur(scaled, radius = 15)
-        if (blurred !== scaled) scaled.recycle()
-        blurred.asImageBitmap()
+        val pack = buildBackdropShaderPack(decoded)
+        decoded.recycle()
+        pack
     }.getOrNull()
 }
 
-private fun fastVibrantBlur(src: Bitmap, radius: Int): Bitmap {
+private fun fastVibrantBlur(src: Bitmap, radius: Int, saturation: Float = 1.38f): Bitmap {
     val w = src.width
     val h = src.height
     val pixels = IntArray(w * h)
@@ -265,11 +309,11 @@ private fun fastVibrantBlur(src: Bitmap, radius: Int): Bitmap {
     val blurred = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     blurred.setPixels(pixels, 0, w, 0, 0, w, h)
 
-    // Apple vibrancy boost (1.32x saturation) so glass glows luminously like real iOS 26
+    // Apple vibrancy boost (1.38-1.46x saturation) matching Liquid Glass optical saturation
     val vibrant = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(vibrant)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.32f) })
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(saturation) })
     }
     canvas.drawBitmap(blurred, 0f, 0f, paint)
     blurred.recycle()

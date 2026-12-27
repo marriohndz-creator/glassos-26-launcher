@@ -71,6 +71,7 @@ import com.glassos.launcher.system.LocalAppWidgetHostManager
 import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
+import com.glassos.launcher.ui.theme.liquidPress
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -617,10 +618,18 @@ private fun MediaGlassButton(
     Box(
         modifier = Modifier
             .size(if (emphasized) 42.dp else 36.dp)
+            .liquidPress(shape = CircleShape, onClick = onClick)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = if (emphasized) 0.30f else 0.16f))
-            .border(0.6.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-            .clickable(onClick = onClick),
+            .border(
+                width = 0.75.dp,
+                brush = Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.78f),
+                    0.5f to Color.White.copy(alpha = 0.16f),
+                    1f to Color.White.copy(alpha = 0.52f)
+                ),
+                shape = CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(

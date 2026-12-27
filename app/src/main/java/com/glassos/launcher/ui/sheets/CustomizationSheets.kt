@@ -46,10 +46,6 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,9 +74,13 @@ import com.glassos.launcher.system.AppUpdater
 import com.glassos.launcher.system.InstallLaunchResult
 import com.glassos.launcher.system.NotificationBadgeStore
 import com.glassos.launcher.system.UpdateCheckResult
+import com.glassos.launcher.ui.components.LiquidGlassSegmented
+import com.glassos.launcher.ui.components.LiquidGlassSlider
+import com.glassos.launcher.ui.components.LiquidGlassSwitch
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
+import com.glassos.launcher.ui.theme.liquidPress
 import kotlinx.coroutines.launch
 
 private enum class CustomizeTab(val label: String) {
@@ -173,8 +173,8 @@ fun CustomizeLauncherOverlay(
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
-                                .background(Color.White.copy(alpha = 0.14f), CircleShape)
-                                .clickable(onClick = onDismiss),
+                                .liquidPress(shape = CircleShape, onClick = onDismiss)
+                                .background(Color.White.copy(alpha = 0.14f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -186,38 +186,13 @@ fun CustomizeLauncherOverlay(
                         }
                     }
 
-                    // Sleek iOS Segmented Tab Bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        CustomizeTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(
-                                        if (selected) Color.White.copy(alpha = 0.22f)
-                                        else Color.Transparent
-                                    )
-                                    .clickable { activeTab = tab }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = tab.label,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
+                    // Draggable iOS 26 Liquid Glass Segmented Tab Bar
+                    LiquidGlassSegmented(
+                        options = CustomizeTab.entries.map { it.label },
+                        selectedIndex = activeTab.ordinal,
+                        onSelected = { idx -> activeTab = CustomizeTab.entries[idx] },
+                        height = 38.dp
+                    )
 
                     // Tab Body (scrollable inside compact height so top Home Screen stays visible!)
                     Column(
@@ -229,38 +204,15 @@ fun CustomizeLauncherOverlay(
                         when (activeTab) {
                             CustomizeTab.STYLE -> {
                                 SectionLabel("ESTILO DE ÍCONOS")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    IconStyle.entries.forEach { style ->
-                                        val selected = settings.iconStyle == style
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(
-                                                    if (selected) GlassPalette.AccentBlue.copy(alpha = 0.42f)
-                                                    else Color.White.copy(alpha = 0.09f)
-                                                )
-                                                .border(
-                                                    width = if (selected) 1.2.dp else 0.6.dp,
-                                                    color = if (selected) GlassPalette.AccentCyan else Color.White.copy(alpha = 0.16f),
-                                                    shape = RoundedCornerShape(14.dp)
-                                                )
-                                                .clickable { onUpdateSettings { it.copy(iconStyle = style) } }
-                                                .padding(vertical = 9.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = style.label,
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
+                                LiquidGlassSegmented(
+                                    options = IconStyle.entries.map { it.label },
+                                    selectedIndex = settings.iconStyle.ordinal,
+                                    onSelected = { idx ->
+                                        onUpdateSettings { it.copy(iconStyle = IconStyle.entries[idx]) }
+                                    },
+                                    height = 38.dp,
+                                    accentHighlight = GlassPalette.AccentCyan
+                                )
 
                                 if (settings.iconStyle == IconStyle.TINTED) {
                                     Row(
@@ -272,14 +224,17 @@ fun CustomizeLauncherOverlay(
                                             Box(
                                                 modifier = Modifier
                                                     .size(30.dp)
+                                                    .liquidPress(
+                                                        shape = CircleShape,
+                                                        onClick = { onUpdateSettings { it.copy(tintColorArgb = argb) } }
+                                                    )
                                                     .clip(CircleShape)
                                                     .background(Color(argb))
                                                     .border(
                                                         width = if (isSel) 2.2.dp else 0.8.dp,
                                                         color = if (isSel) Color.White else Color.White.copy(alpha = 0.35f),
                                                         shape = CircleShape
-                                                    )
-                                                    .clickable { onUpdateSettings { it.copy(tintColorArgb = argb) } },
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (isSel) {
@@ -295,7 +250,7 @@ fun CustomizeLauncherOverlay(
                                     }
                                 }
 
-                                Column {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -308,15 +263,10 @@ fun CustomizeLauncherOverlay(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                    Slider(
+                                    LiquidGlassSlider(
                                         value = settings.glassIntensity,
                                         onValueChange = { v -> onUpdateSettings { it.copy(glassIntensity = v) } },
-                                        valueRange = 0.2f..1.0f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color.White,
-                                            activeTrackColor = GlassPalette.AccentCyan,
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                                        )
+                                        valueRange = 0.2f..1.0f
                                     )
                                 }
 
@@ -369,82 +319,56 @@ fun CustomizeLauncherOverlay(
                                     }
                                 }
 
-                                SectionLabel("FONDO DE PANTALLA Y BLUR ÓPTICO REAL")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    ToggleChip(
-                                        label = "Tu foto",
-                                        selected = settings.useCustomWallpaper,
-                                        onClick = onPickCustomWallpaper,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ToggleChip(
-                                        label = "iOS 26",
-                                        selected = !settings.useCustomWallpaper && settings.useBuiltInIosWallpaper,
-                                        onClick = {
-                                            onUpdateSettings {
+                                SectionLabel("FONDO DE PANTALLA Y REFRACCIÓN REAL")
+                                val wallpaperModeIdx = when {
+                                    settings.useCustomWallpaper -> 0
+                                    settings.useBuiltInIosWallpaper -> 1
+                                    else -> 2
+                                }
+                                LiquidGlassSegmented(
+                                    options = listOf("Tu foto", "iOS 26", "Sistema"),
+                                    selectedIndex = wallpaperModeIdx,
+                                    onSelected = { idx ->
+                                        when (idx) {
+                                            0 -> onPickCustomWallpaper()
+                                            1 -> onUpdateSettings {
                                                 it.copy(useCustomWallpaper = false, useBuiltInIosWallpaper = true)
                                             }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ToggleChip(
-                                        label = "Sistema",
-                                        selected = !settings.useCustomWallpaper && !settings.useBuiltInIosWallpaper,
-                                        onClick = {
-                                            onUpdateSettings {
+                                            else -> onUpdateSettings {
                                                 it.copy(useCustomWallpaper = false, useBuiltInIosWallpaper = false)
                                             }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                        }
+                                    },
+                                    height = 38.dp,
+                                    accentHighlight = GlassPalette.AccentCyan
+                                )
                                 ActionPillButton(
                                     icon = Icons.Rounded.Widgets,
-                                    text = "Elegir foto de galería (blur real en Dock y Widgets)",
+                                    text = "Elegir foto de galería (refracción Snell real)",
                                     accentColor = GlassPalette.AccentCyan,
                                     onClick = onPickCustomWallpaper
                                 )
                             }
 
                             CustomizeTab.LAYOUT -> {
-                                SectionLabel("CUADRÍCULA Y TAMAÑO")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ToggleChip(
-                                        label = "Cuadrícula 4×6",
-                                        selected = settings.columns == 4,
-                                        onClick = { onUpdateSettings { it.copy(columns = 4) } },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ToggleChip(
-                                        label = "Cuadrícula 5×6",
-                                        selected = settings.columns == 5,
-                                        onClick = { onUpdateSettings { it.copy(columns = 5) } },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ToggleChip(
-                                        label = "Íconos estándar",
-                                        selected = !settings.largeIcons,
-                                        onClick = { onUpdateSettings { it.copy(largeIcons = false) } },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    ToggleChip(
-                                        label = "Grandes (sin texto)",
-                                        selected = settings.largeIcons,
-                                        onClick = { onUpdateSettings { it.copy(largeIcons = true) } },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                                SectionLabel("CUADRÍCULA")
+                                LiquidGlassSegmented(
+                                    options = listOf("Cuadrícula 4×6", "Cuadrícula 5×6"),
+                                    selectedIndex = if (settings.columns == 5) 1 else 0,
+                                    onSelected = { idx ->
+                                        onUpdateSettings { it.copy(columns = if (idx == 1) 5 else 4) }
+                                    },
+                                    height = 38.dp
+                                )
+                                SectionLabel("TAMAÑO DE ÍCONOS")
+                                LiquidGlassSegmented(
+                                    options = listOf("Estándar", "Grandes (sin texto)"),
+                                    selectedIndex = if (settings.largeIcons) 1 else 0,
+                                    onSelected = { idx ->
+                                        onUpdateSettings { it.copy(largeIcons = idx == 1) }
+                                    },
+                                    height = 38.dp
+                                )
 
                                 SettingSwitchRow(
                                     title = "Mostrar nombres de apps",
@@ -1048,9 +972,11 @@ private fun ToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .liquidPress(shape = shape, onClick = onClick)
+            .clip(shape)
             .background(
                 if (selected) GlassPalette.AccentBlue.copy(alpha = 0.38f)
                 else Color.White.copy(alpha = 0.09f)
@@ -1058,9 +984,8 @@ private fun ToggleChip(
             .border(
                 width = if (selected) 1.2.dp else 0.7.dp,
                 color = if (selected) GlassPalette.AccentCyan else Color.White.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(16.dp)
+                shape = shape
             )
-            .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1080,7 +1005,9 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1088,17 +1015,13 @@ private fun SettingSwitchRow(
             text = title,
             color = Color.White.copy(alpha = 0.92f),
             fontSize = 14.5.sp,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
         )
-        Switch(
+        LiquidGlassSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = GlassPalette.BatteryGreen,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.22f)
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
@@ -1110,13 +1033,14 @@ private fun ActionPillButton(
     accentColor: Color,
     onClick: () -> Unit
 ) {
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .liquidPress(shape = shape, onClick = onClick)
+            .clip(shape)
             .background(accentColor.copy(alpha = 0.24f))
-            .border(0.9.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .border(0.9.dp, accentColor.copy(alpha = 0.55f), shape)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -1143,12 +1067,13 @@ private fun AddWidgetSizeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .liquidPress(shape = shape, onClick = onClick)
+            .clip(shape)
             .background(GlassPalette.AccentBlue.copy(alpha = 0.34f))
-            .border(0.8.dp, GlassPalette.AccentCyan.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .border(0.8.dp, GlassPalette.AccentCyan.copy(alpha = 0.55f), shape)
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
