@@ -77,6 +77,7 @@ fun LiquidGlassSegmented(
     val view = LocalView.current
     val density = LocalDensity.current
     val latestOnSelected by rememberUpdatedState(onSelected)
+    val latestIndex by rememberUpdatedState(safeIndex)
 
     val trackShape = RoundedCornerShape(height / 2)
     val pillInset = 3.dp
@@ -136,6 +137,7 @@ fun LiquidGlassSegmented(
 
                     var lastX = down.position.x
                     val initialTarget = posFromX(down.position.x)
+                    var fingerPos = initialTarget
                     val startIdx = initialTarget.roundToInt().coerceIn(0, options.lastIndex)
                     lastHapticIndex = startIdx
                     scope.launch { lensPos.animateTo(initialTarget, IosMotion.liquidFollow()) }
@@ -151,6 +153,7 @@ fun LiquidGlassSegmented(
                         lastX = curX
 
                         val p = posFromX(curX)
+                        fingerPos = p
                         val hoveredIdx = p.roundToInt().coerceIn(0, options.lastIndex)
                         if (hoveredIdx != lastHapticIndex) {
                             lastHapticIndex = hoveredIdx
@@ -164,9 +167,11 @@ fun LiquidGlassSegmented(
                         scope.launch { jellyStretch.animateTo(stretchTarget, IosMotion.liquidJelly()) }
                     }
 
-                    val finalIndex = lensPos.value.roundToInt().coerceIn(0, options.lastIndex)
+                    // Where the finger is, not where the lens is: on a quick tap the lens has barely started
+                    // moving, so reading it re-selected the old option and the tap did nothing
+                    val finalIndex = fingerPos.roundToInt().coerceIn(0, options.lastIndex)
                     isDragging = false
-                    if (finalIndex != safeIndex) {
+                    if (finalIndex != latestIndex) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         latestOnSelected(finalIndex)
                     }
