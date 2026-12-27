@@ -20,20 +20,18 @@ def lp(txt,dy=90):
         if t==txt: sh(f'input swipe {x} {y-dy} {x} {y-dy} 900'); time.sleep(2.2); return True
     print('NOT FOUND lp',txt); return False
 
-W=H=0
-def isopen(): return 'Cancelar' in names()
-for apk in('old','new'):
-    sh(f'adb uninstall {P}'); sh(f'adb install -r {apk}.apk',300); sh(f'cmd package set-home-activity {P}/.MainActivity'); sh('input keyevent HOME'); time.sleep(14); home()
-    W,H=map(int,re.search(r'(\d+)x(\d+)',sh('wm size')).groups())
-    for lab,x,y0,y1,ms in [('icono .30-.60 250',.33,.30,.60,250),('vacio .50-.80 250',.33,.50,.80,250),('vacio .50-.80 600',.33,.50,.80,600),('vacio .60-.85 250',.33,.60,.85,250),('vacio .60-.85 600',.33,.60,.85,600),('medio .5 .50-.80 400',.5,.50,.80,400)]:
-        r=[]
-        for _ in range(3):
-            sh(f'input swipe {int(W*x)} {int(H*y0)} {int(W*x)} {int(H*y1)} {ms}'); time.sleep(3); o=isopen(); r.append(o)
-            if o: home()
-        print('UPDATE',apk,lab,r,flush=True)
-    sh(f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'); time.sleep(2.5); home()
-    sh(f'input swipe {W//3} {int(H*.5)} {W//3} {int(H*.8)} 400'); time.sleep(3); print('UPDATE',apk,'tras biblioteca',isopen(),flush=True); shot('07-'+apk)
-    home()
-    for t,x,y in nodes():
-        if t=='Buscar': sh(f'input tap {x} {y}'); time.sleep(3); print('UPDATE',apk,'toque Buscar',isopen(),flush=True); break
+sh(f'adb install -r new.apk',300); sh(f'cmd package set-home-activity {P}/.MainActivity'); sh('input keyevent HOME'); time.sleep(14); home()
+W,H=map(int,re.search(r'(\d+)x(\d+)',sh('wm size')).groups())
+def drag(x,y0,y1,steps,gap):
+    c=[f'input motionevent DOWN {x} {y0}']
+    for k in range(1,steps+1): c+= [f'sleep {gap}',f'input motionevent MOVE {x} {int(y0+(y1-y0)*k/steps)}']
+    c+=[f'sleep {gap}',f'input motionevent UP {x} {y1}']; sh('"'+'; '.join(c)+'"')
+for lab,fx,a,b in [('icono',.33,.30,.60),('icono2',.12,.28,.50),('vacio',.33,.50,.80),('medio',.5,.55,.80),('corto',.4,.55,.65),('widget',.3,.15,.40)]:
+    r=[]
+    for k in range(4):
+        drag(int(W*fx),int(H*a),int(H*b),6,0.05); time.sleep(3); n=names(); o='Cancelar' in n; r.append(o)
+        if not o: shot(f'07-{lab}{k}'); print('UPDATE fallo',lab,n[:14],flush=True)
+        home()
+    print('UPDATE',lab,r,flush=True)
+sh(f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'); time.sleep(2.5); home(); drag(W//3,int(H*.5),int(H*.8),6,.05); time.sleep(3); print('UPDATE tras biblioteca','Cancelar' in names(),flush=True); shot('07-abierto')
 c=sh('logcat -d'); print('CRASH','\n'.join(re.findall(r'.*(?:FATAL EXCEPTION|E AndroidRuntime.*).*',c)[:30]))
