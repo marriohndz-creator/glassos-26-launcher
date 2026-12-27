@@ -298,7 +298,8 @@ private fun extractFromWallpaperColors(colors: WallpaperColors?): WallpaperEnvir
     val p = Color(colors.primaryColor.toArgb())
     val s = colors.secondaryColor?.let { Color(it.toArgb()) } ?: p
     val t = colors.tertiaryColor?.let { Color(it.toArgb()) } ?: s
-    val supportsDarkText = (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+    val supportsDarkText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
     val luminance = 0.299f * p.red + 0.587f * p.green + 0.114f * p.blue
     return WallpaperEnvironment(
         primary = p,

@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.glassos.launcher"
-        minSdk = 26
+        minSdk = 27
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName

@@ -20,3 +20,5 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x ./gradlew && ./gradlew assembleRelease --stacktrace
+      - if: failure()
+        run: cat app/build/intermediates/lint_vital_intermediate_text_report/release/*/lint-results-release.txt || true
