@@ -19,38 +19,21 @@ def lp(txt,dy=90):
     for t,x,y in nodes():
         if t==txt: sh(f'input swipe {x} {y-dy} {x} {y-dy} 900'); time.sleep(2.2); return True
     print('NOT FOUND lp',txt); return False
-print(sh('adb install -r old.apk',300)); sh('logcat -c')
-sh(f'cmd package set-home-activity {P}/.MainActivity'); sh('input keyevent HOME'); time.sleep(14); home(); shot('00-v1019'); print('NODES old',names(),flush=True)
-print(sh('adb install -r new.apk',300)); time.sleep(2); home(); time.sleep(8); shot('01-inicio'); a=names(); print('NODES new',a,flush=True)
-W,H=map(int,re.search(r'(\d+)x(\d+)',sh('wm size')).groups())
-for k in range(5):
-    sh('adb install -r new.apk',300); sh('input keyevent HOME'); time.sleep(6); b=names(); keep=[q for q in a if not re.search(r'\d',q)]
-    print('UPDATE',k,'igual' if [q for q in b if not re.search(r'\d',q)]==keep else b,flush=True)
-home(); shot('02-tras-5-actualizaciones')
-mid=[q for q in nodes() if H*.25<q[2]<H*.75 and q[0]]
-app=next((q[0] for q in mid if q[0] in('Photos','Maps','Gmail','Clock','YouTube')),None)
-if app and lp(app):
-    shot('03-menu'); tap('Más opciones'); shot('04-menu-mas'); sh('input keyevent BACK'); time.sleep(1.5)
-for f in('Ocio','Social','Trabajo','Utilidades'):
-    q=next((n for n in nodes() if n[0]==f),None)
-    if q: sh(f'input tap {q[1]} {q[2]-90}'); time.sleep(2.5); shot('05-carpeta'); sh('input keyevent BACK'); time.sleep(1.5); break
-L=f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'
-sh(L); time.sleep(2.5); shot('06-biblioteca'); home()
-sh(f'input swipe {W//3} {int(H*.50)} {W//3} {int(H*.80)} 250'); time.sleep(3); shot('07-spotlight'); sh('input keyevent BACK'); time.sleep(1); home()
-sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.72)} 900'); time.sleep(2); shot('08-edicion')
-if tap('Cristal 26'):
-    shot('09-panel-estilo'); tap('Diseño'); shot('10-panel-diseno'); tap('Sistema'); shot('11-panel-sistema')
-    if not tap('Restaurar mi pantalla anterior'):
-        sh(f'input swipe {W//2} {int(H*.86)} {W//2} {int(H*.62)} 400'); time.sleep(1.5); tap('Restaurar mi pantalla anterior')
-    time.sleep(3); shot('12-restaurado'); print('RESTORED',names(),flush=True)
-sh(f'am force-stop {P}'); sh('input keyevent HOME'); time.sleep(7); shot('13-restaurado-reinicio')
-sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.72)} 900'); time.sleep(2)
-if tap('Cristal 26'):
-    tap('Sistema'); tap('Restaurar mi pantalla anterior') or (sh(f'input swipe {W//2} {int(H*.86)} {W//2} {int(H*.62)} 400'),time.sleep(1.5),tap('Restaurar mi pantalla anterior')); time.sleep(2); print('BACK TO TIDY',names(),flush=True)
-home(); sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.72)} 900'); time.sleep(2)
-if tap('Cristal 26'):
-    sh(f'input swipe {W//2} {int(H*.88)} {W//2} {int(H*.62)} 500'); time.sleep(1.5); tap('Sistema') if False else None
-    q=[n for n in nodes() if n[0]=='Sistema']
-    if len(q)>1: sh(f'input tap {q[-1][1]} {q[-1][2]}'); time.sleep(3); shot('14-panel-fondo-sistema'); home(); shot('15-inicio-fondo-sistema')
-home(); sh(f'dumpsys gfxinfo {P} reset'); time.sleep(10); print('IDLE',re.findall(r'Total frames rendered: \d+',sh(f'dumpsys gfxinfo {P}')))
+
+W=H=0
+def isopen(): return 'Cancelar' in names()
+for apk in('old','new'):
+    sh(f'adb uninstall {P}'); sh(f'adb install -r {apk}.apk',300); sh(f'cmd package set-home-activity {P}/.MainActivity'); sh('input keyevent HOME'); time.sleep(14); home()
+    W,H=map(int,re.search(r'(\d+)x(\d+)',sh('wm size')).groups())
+    for lab,x,y0,y1,ms in [('icono .30-.60 250',.33,.30,.60,250),('vacio .50-.80 250',.33,.50,.80,250),('vacio .50-.80 600',.33,.50,.80,600),('vacio .60-.85 250',.33,.60,.85,250),('vacio .60-.85 600',.33,.60,.85,600),('medio .5 .50-.80 400',.5,.50,.80,400)]:
+        r=[]
+        for _ in range(3):
+            sh(f'input swipe {int(W*x)} {int(H*y0)} {int(W*x)} {int(H*y1)} {ms}'); time.sleep(3); o=isopen(); r.append(o)
+            if o: home()
+        print('UPDATE',apk,lab,r,flush=True)
+    sh(f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'); time.sleep(2.5); home()
+    sh(f'input swipe {W//3} {int(H*.5)} {W//3} {int(H*.8)} 400'); time.sleep(3); print('UPDATE',apk,'tras biblioteca',isopen(),flush=True); shot('07-'+apk)
+    home()
+    for t,x,y in nodes():
+        if t=='Buscar': sh(f'input tap {x} {y}'); time.sleep(3); print('UPDATE',apk,'toque Buscar',isopen(),flush=True); break
 c=sh('logcat -d'); print('CRASH','\n'.join(re.findall(r'.*(?:FATAL EXCEPTION|E AndroidRuntime.*).*',c)[:30]))
