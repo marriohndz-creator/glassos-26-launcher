@@ -1,22 +1,43 @@
-name: Check branch build
-
-# Compiles every branch except main (with R8, like the release) without signing or publishing anything.
+name: Emulator test
 on:
   push:
-    branches-ignore:
-      - main
-
+    branches: [prueba-inicio]
 permissions:
-  contents: read
-
+  contents: write
 jobs:
-  check:
+  emu:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
+        with: {distribution: temurin, java-version: 21}
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x ./gradlew && ./gradlew assembleRelease --stacktrace
+      - run: |
+          chmod +x ./gradlew && ./gradlew assembleRelease && cp app/build/outputs/apk/release/app-release.apk new.apk
+          git stash -q || true; git checkout -q 3ba9bba && chmod +x ./gradlew && ./gradlew assembleRelease && cp app/build/outputs/apk/release/app-release.apk old.apk
+          git checkout -qf ${{ github.sha }}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            python3 ci/t.py
+      - if: always()
+        run: |
+          pip install pillow && python3 -c "
+          import glob;from PIL import Image
+          for f in glob.glob('out/*.png'):
+              Image.open(f).convert('RGB').resize((540,1200)).save(f[:-3]+'jpg',quality=90)"
+          mkdir /tmp/c && cp out/*.jpg /tmp/c && cd /tmp/c && git init -q -b prueba-emulador-capturas && git add . 
+          git -c user.name=ci -c user.email=ci@localhost commit -qm capturas
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} prueba-emulador-capturas
