@@ -101,6 +101,7 @@ fun CustomizeLauncherOverlay(
     installedIconPacks: List<com.glassos.launcher.data.InstalledIconPack>,
     onDismiss: () -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
+    onPickCustomWallpaper: () -> Unit,
     onSetDefaultLauncher: () -> Unit,
     onResetLayout: () -> Unit
 ) {
@@ -325,21 +326,21 @@ fun CustomizeLauncherOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     ToggleChip(
-                                        label = "Pack iOS 26",
-                                        selected = settings.iconPackPackage == null && settings.useIos26IconPack,
+                                        label = "Pixel HD (Nítido)",
+                                        selected = settings.iconPackPackage == null && !settings.useIos26IconPack,
                                         onClick = {
                                             onUpdateSettings {
-                                                it.copy(iconPackPackage = null, useIos26IconPack = true)
+                                                it.copy(iconPackPackage = null, useIos26IconPack = false)
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
                                     ToggleChip(
-                                        label = "Sistema Pixel",
-                                        selected = settings.iconPackPackage == null && !settings.useIos26IconPack,
+                                        label = "Pack iOS 26",
+                                        selected = settings.iconPackPackage == null && settings.useIos26IconPack,
                                         onClick = {
                                             onUpdateSettings {
-                                                it.copy(iconPackPackage = null, useIos26IconPack = false)
+                                                it.copy(iconPackPackage = null, useIos26IconPack = true)
                                             }
                                         },
                                         modifier = Modifier.weight(1f)
@@ -368,10 +369,43 @@ fun CustomizeLauncherOverlay(
                                     }
                                 }
 
-                                SettingSwitchRow(
-                                    title = "Fondo iOS 26 con blur óptico real",
-                                    checked = settings.useBuiltInIosWallpaper,
-                                    onCheckedChange = { onUpdateSettings { s -> s.copy(useBuiltInIosWallpaper = it) } }
+                                SectionLabel("FONDO DE PANTALLA Y BLUR ÓPTICO REAL")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    ToggleChip(
+                                        label = "Tu foto",
+                                        selected = settings.useCustomWallpaper,
+                                        onClick = onPickCustomWallpaper,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ToggleChip(
+                                        label = "iOS 26",
+                                        selected = !settings.useCustomWallpaper && settings.useBuiltInIosWallpaper,
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(useCustomWallpaper = false, useBuiltInIosWallpaper = true)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ToggleChip(
+                                        label = "Sistema",
+                                        selected = !settings.useCustomWallpaper && !settings.useBuiltInIosWallpaper,
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(useCustomWallpaper = false, useBuiltInIosWallpaper = false)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                ActionPillButton(
+                                    icon = Icons.Rounded.Widgets,
+                                    text = "Elegir foto de galería (blur real en Dock y Widgets)",
+                                    accentColor = GlassPalette.AccentCyan,
+                                    onClick = onPickCustomWallpaper
                                 )
                             }
 
@@ -607,7 +641,8 @@ fun WidgetGalleryOverlay(
     visible: Boolean,
     currentPage: Int,
     onDismiss: () -> Unit,
-    onAddWidget: (BuiltInWidgetType, WidgetSize, Int) -> Unit
+    onAddWidget: (BuiltInWidgetType, WidgetSize, Int) -> Unit,
+    onAddAndroidWidget: (Int) -> Unit
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -628,7 +663,7 @@ fun WidgetGalleryOverlay(
             LiquidGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 560.dp)
+                    .heightIn(max = 580.dp)
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .clickable(
@@ -662,7 +697,7 @@ fun WidgetGalleryOverlay(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Widgets Liquid Glass",
+                                text = "Widgets 2026",
                                 color = Color.White,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold
@@ -684,52 +719,60 @@ fun WidgetGalleryOverlay(
                         }
                     }
 
+                    // Prominent Real Android AppWidgetHost picker button
+                    ActionPillButton(
+                        icon = Icons.Rounded.Widgets,
+                        text = "+ Widget real de Android (Pixel, Spotify, Clima…)",
+                        accentColor = GlassPalette.AccentBlue,
+                        onClick = { onAddAndroidWidget(currentPage) }
+                    )
+
                     Text(
-                        text = "Todos los widgets funcionan por eventos del sistema (0% gasto en reposo).",
+                        text = "Widgets integrados estilo iOS 26 (0% gasto en reposo):",
                         color = Color.White.copy(alpha = 0.65f),
                         fontSize = 12.sp
                     )
 
-                    BuiltInWidgetType.entries.forEach { type ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-                                .padding(14.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Column {
-                                    Text(
-                                        text = type.displayName,
-                                        color = Color.White,
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = type.subtitle,
-                                        color = Color.White.copy(alpha = 0.65f),
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (type != BuiltInWidgetType.SMART_STACK) {
+                    BuiltInWidgetType.entries
+                        .filter { it != BuiltInWidgetType.ANDROID_WIDGET }
+                        .forEach { type ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                                    .padding(14.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column {
+                                        Text(
+                                            text = type.displayName,
+                                            color = Color.White,
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = type.subtitle,
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         AddWidgetSizeButton(
                                             label = "+ Pequeño (2×2)",
                                             onClick = { onAddWidget(type, WidgetSize.SMALL_2X2, currentPage) },
                                             modifier = Modifier.weight(1f)
                                         )
+                                        AddWidgetSizeButton(
+                                            label = "+ Mediano (4×2)",
+                                            onClick = { onAddWidget(type, WidgetSize.MEDIUM_4X2, currentPage) },
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
-                                    AddWidgetSizeButton(
-                                        label = "+ Mediano (4×2)",
-                                        onClick = { onAddWidget(type, WidgetSize.MEDIUM_4X2, currentPage) },
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
                             }
                         }
-                    }
                 }
             }
         }

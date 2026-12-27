@@ -267,21 +267,21 @@ private fun CategoryPod(
                     val b = coords.boundsInRoot()
                     podBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                 },
-            shape = RoundedCornerShape(30.dp),
-            intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
+            shape = RoundedCornerShape(28.dp),
+            intensity = glassIntensity,
             elevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PodIconSlot(apps.getOrNull(0), iconCache, iconStyle, tintColor, glassIntensity, onLaunchApp, Modifier.weight(1f))
                     PodIconSlot(apps.getOrNull(1), iconCache, iconStyle, tintColor, glassIntensity, onLaunchApp, Modifier.weight(1f))
@@ -290,7 +290,7 @@ private fun CategoryPod(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PodIconSlot(apps.getOrNull(2), iconCache, iconStyle, tintColor, glassIntensity, onLaunchApp, Modifier.weight(1f))
 

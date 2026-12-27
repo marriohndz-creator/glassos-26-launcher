@@ -665,10 +665,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         setWidgetGalleryOpen(false)
     }
 
-    fun removeWidget(widgetId: String) {
+    fun addAndroidWidget(appWidgetId: Int, size: WidgetSize, pageIndex: Int) {
+        updateLayout { current ->
+            val widget = HomeWidgetItem(
+                id = UUID.randomUUID().toString(),
+                type = BuiltInWidgetType.ANDROID_WIDGET,
+                size = size,
+                pageIndex = pageIndex,
+                appWidgetId = appWidgetId
+            )
+            layoutStore.reflowPages(current.copy(widgets = current.widgets + widget))
+        }
+        setWidgetGalleryOpen(false)
+    }
+
+    fun removeWidget(widgetId: String): Int? {
+        val removedAppWidgetId = _uiState.value.layout.widgets.firstOrNull { it.id == widgetId }?.appWidgetId
         updateLayout { current ->
             layoutStore.reflowPages(current.copy(widgets = current.widgets.filter { it.id != widgetId }))
         }
+        return removedAppWidgetId
     }
 
     fun updateWidgetNote(widgetId: String, text: String) {
@@ -683,6 +699,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Settings ---
+
+    fun onCustomWallpaperSaved() {
+        updateSettings { s ->
+            s.copy(
+                useCustomWallpaper = true,
+                useBuiltInIosWallpaper = false,
+                customWallpaperVersion = s.customWallpaperVersion + 1
+            )
+        }
+    }
 
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         updateLayout { current ->

@@ -126,7 +126,7 @@ fun SpotlightOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0x88090C14))
+                .background(Color(0x520A0F1A))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -143,7 +143,7 @@ fun SpotlightOverlay(
                     .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                // Spotlight Liquid Glass Search Header
+                // Spotlight High-Key Liquid Glass Search Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -153,9 +153,9 @@ fun SpotlightOverlay(
                             .weight(1f)
                             .height(48.dp),
                         shape = RoundedCornerShape(24.dp),
-                        intensity = (glassIntensity + 0.25f).coerceAtMost(1f),
-                        darkBackdrop = true,
-                        elevation = 12.dp
+                        intensity = (glassIntensity + 0.16f).coerceAtMost(1f),
+                        darkBackdrop = false,
+                        elevation = 10.dp
                     ) {
                         Row(
                             modifier = Modifier

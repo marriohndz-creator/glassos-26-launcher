@@ -43,6 +43,9 @@ import com.glassos.launcher.data.HomeWidgetItem
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.LauncherSettings
 import com.glassos.launcher.data.WidgetSize
+import com.glassos.launcher.system.LiveMediaControllerHolder
+import com.glassos.launcher.system.LiveMediaState
+import com.glassos.launcher.system.LiveWeatherState
 import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosFolderTile
@@ -57,6 +60,9 @@ fun HomePageGrid(
     appsByKey: Map<String, AppInfo>,
     badgesByPackage: Map<String, Int>,
     snapshot: SystemSnapshot,
+    weather: LiveWeatherState,
+    mediaState: LiveMediaState,
+    mediaController: LiveMediaControllerHolder,
     iconCache: IconCache,
     settings: LauncherSettings,
     isJiggleMode: Boolean,
@@ -110,11 +116,14 @@ fun HomePageGrid(
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 126.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. iOS 26 Liquid Glass Widgets Section
+        // 1. iOS 26 Liquid Glass & Real Android Widgets Section
         if (widgets.isNotEmpty()) {
             WidgetsSection(
                 widgets = widgets,
                 snapshot = snapshot,
+                weather = weather,
+                mediaState = mediaState,
+                mediaController = mediaController,
                 glassIntensity = settings.glassIntensity,
                 isJiggleMode = isJiggleMode,
                 onRemoveWidget = onRemoveWidget,
@@ -308,6 +317,9 @@ fun HomePageGrid(
 private fun WidgetsSection(
     widgets: List<HomeWidgetItem>,
     snapshot: SystemSnapshot,
+    weather: LiveWeatherState,
+    mediaState: LiveMediaState,
+    mediaController: LiveMediaControllerHolder,
     glassIntensity: Float,
     isJiggleMode: Boolean,
     onRemoveWidget: (String) -> Unit,
@@ -324,6 +336,9 @@ private fun WidgetsSection(
                 IosWidgetCard(
                     widget = current,
                     snapshot = snapshot,
+                    weather = weather,
+                    mediaState = mediaState,
+                    mediaController = mediaController,
                     glassIntensity = glassIntensity,
                     isJiggleMode = isJiggleMode,
                     onRemove = { onRemoveWidget(current.id) },
@@ -341,6 +356,9 @@ private fun WidgetsSection(
                         IosWidgetCard(
                             widget = current,
                             snapshot = snapshot,
+                            weather = weather,
+                            mediaState = mediaState,
+                            mediaController = mediaController,
                             glassIntensity = glassIntensity,
                             isJiggleMode = isJiggleMode,
                             onRemove = { onRemoveWidget(current.id) },
@@ -350,6 +368,9 @@ private fun WidgetsSection(
                         IosWidgetCard(
                             widget = next,
                             snapshot = snapshot,
+                            weather = weather,
+                            mediaState = mediaState,
+                            mediaController = mediaController,
                             glassIntensity = glassIntensity,
                             isJiggleMode = isJiggleMode,
                             onRemove = { onRemoveWidget(next.id) },
@@ -366,6 +387,9 @@ private fun WidgetsSection(
                         IosWidgetCard(
                             widget = current,
                             snapshot = snapshot,
+                            weather = weather,
+                            mediaState = mediaState,
+                            mediaController = mediaController,
                             glassIntensity = glassIntensity,
                             isJiggleMode = isJiggleMode,
                             onRemove = { onRemoveWidget(current.id) },

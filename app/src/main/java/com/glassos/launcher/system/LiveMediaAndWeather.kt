@@ -1,0 +1,347 @@
+package com.glassos.launcher.system
+
+import android.content.ComponentName
+import android.content.Context
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.roundToInt
+
+// ---------------- LIVE MEDIA SESSION (0% IDLE BATTERY) ----------------
+
+@Immutable
+data class LiveMediaState(
+    val hasSession: Boolean = false,
+    val title: String = "Sin reproducción",
+    val artist: String = "Reproduce música en Spotify o YouTube",
+    val albumArt: ImageBitmap? = null,
+    val isPlaying: Boolean = false,
+    val packageName: String? = null
+)
+
+class LiveMediaControllerHolder {
+    @Volatile
+    var controller: MediaController? = null
+
+    fun togglePlayPause() {
+        val c = controller ?: return
+        val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        runCatching {
+            if (playing) c.transportControls.pause() else c.transportControls.play()
+        }
+    }
+
+    fun skipNext() {
+        runCatching { controller?.transportControls?.skipToNext() }
+    }
+
+    fun skipPrevious() {
+        runCatching { controller?.transportControls?.skipToPrevious() }
+    }
+}
+
+@Composable
+fun rememberLiveMediaState(): Pair<LiveMediaState, LiveMediaControllerHolder> {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val holder = remember { LiveMediaControllerHolder() }
+    var mediaState by remember { mutableStateOf(LiveMediaState()) }
+
+    DisposableEffect(context, lifecycleOwner) {
+        val msm = runCatching {
+            context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+        }.getOrNull()
+        val listenerComponent = ComponentName(context, NotificationBadgeService::class.java)
+
+        var activeCallback: MediaController.Callback? = null
+        var activeController: MediaController? = null
+
+        fun publishFrom(controller: MediaController?) {
+            holder.controller = controller
+            if (controller == null) {
+                mediaState = LiveMediaState()
+                return
+            }
+            val meta = controller.metadata
+            val pb = controller.playbackState
+            val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                ?: "Reproduciendo"
+            val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+                ?: ""
+            val artBmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            val isPlaying = pb?.state == PlaybackState.STATE_PLAYING
+
+            mediaState = LiveMediaState(
+                hasSession = true,
+                title = title,
+                artist = artist,
+                albumArt = artBmp?.asImageBitmap(),
+                isPlaying = isPlaying,
+                packageName = controller.packageName
+            )
+        }
+
+        fun bindTopSession(controllers: List<MediaController>?) {
+            activeCallback?.let { cb ->
+                runCatching { activeController?.unregisterCallback(cb) }
+            }
+            val chosen = controllers?.firstOrNull {
+                it.playbackState?.state == PlaybackState.STATE_PLAYING
+            } ?: controllers?.firstOrNull()
+
+            activeController = chosen
+            if (chosen != null) {
+                val cb = object : MediaController.Callback() {
+                    override fun onMetadataChanged(metadata: MediaMetadata?) = publishFrom(chosen)
+                    override fun onPlaybackStateChanged(state: PlaybackState?) = publishFrom(chosen)
+                }
+                activeCallback = cb
+                runCatching { chosen.registerCallback(cb) }
+            } else {
+                activeCallback = null
+            }
+            publishFrom(chosen)
+        }
+
+        val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+            bindTopSession(list)
+        }
+
+        var attached = false
+        fun attach() {
+            if (attached || msm == null || !NotificationBadgeStore.isAccessGranted(context)) return
+            runCatching {
+                msm.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent)
+                bindTopSession(msm.getActiveSessions(listenerComponent))
+                attached = true
+            }
+        }
+
+        fun detach() {
+            if (!attached || msm == null) return
+            runCatching { msm.removeOnActiveSessionsChangedListener(sessionsListener) }
+            activeCallback?.let { cb -> runCatching { activeController?.unregisterCallback(cb) } }
+            activeCallback = null
+            activeController = null
+            attached = false
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> attach()
+                Lifecycle.Event.ON_STOP -> detach()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            attach()
+        }
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            detach()
+        }
+    }
+
+    return mediaState to holder
+}
+
+// ---------------- LIVE WEATHER (ON-DEMAND CACHED, ZERO GPS / ZERO BACKGROUND POLLING) ----------------
+
+@Immutable
+data class HourlyWeatherSlot(
+    val hourLabel: String,
+    val tempC: Int,
+    val weatherCode: Int
+)
+
+@Immutable
+data class LiveWeatherState(
+    val city: String = "Ciudad de México",
+    val tempC: Int = 21,
+    val highC: Int = 24,
+    val lowC: Int = 12,
+    val conditionLabel: String = "Parcialmente nublado",
+    val weatherCode: Int = 2,
+    val isDay: Boolean = true,
+    val hourly: List<HourlyWeatherSlot> = listOf(
+        HourlyWeatherSlot("Ahora", 21, 2),
+        HourlyWeatherSlot("+1h", 22, 1),
+        HourlyWeatherSlot("+2h", 23, 1),
+        HourlyWeatherSlot("+3h", 22, 2)
+    ),
+    val isLoaded: Boolean = false
+)
+
+@Serializable
+private data class GeoIpDto(
+    val city: String = "",
+    val latitude: Double = 19.4326,
+    val longitude: Double = -99.1332
+)
+
+@Serializable
+private data class OpenMeteoDto(
+    val current: OpenMeteoCurrentDto? = null,
+    val daily: OpenMeteoDailyDto? = null,
+    val hourly: OpenMeteoHourlyDto? = null
+)
+
+@Serializable
+private data class OpenMeteoCurrentDto(
+    val temperature_2m: Double = 21.0,
+    val weather_code: Int = 2,
+    val is_day: Int = 1
+)
+
+@Serializable
+private data class OpenMeteoDailyDto(
+    val temperature_2m_max: List<Double> = emptyList(),
+    val temperature_2m_min: List<Double> = emptyList()
+)
+
+@Serializable
+private data class OpenMeteoHourlyDto(
+    val time: List<String> = emptyList(),
+    val temperature_2m: List<Double> = emptyList(),
+    val weather_code: List<Int> = emptyList()
+)
+
+object WeatherCacheStore {
+    private val json = Json { ignoreUnknownKeys = true }
+    @Volatile
+    private var cached: LiveWeatherState? = null
+    @Volatile
+    private var lastFetchMs: Long = 0L
+
+    suspend fun getOrRefresh(): LiveWeatherState {
+        val now = System.currentTimeMillis()
+        val prev = cached
+        if (prev != null && now - lastFetchMs < 20 * 60 * 1000L) {
+            return prev
+        }
+        return withContext(Dispatchers.IO) {
+            val fresh = runCatching { fetchLive() }.getOrNull()
+            if (fresh != null) {
+                cached = fresh
+                lastFetchMs = System.currentTimeMillis()
+                fresh
+            } else {
+                prev ?: LiveWeatherState()
+            }
+        }
+    }
+
+    private fun fetchLive(): LiveWeatherState {
+        // Lightweight IP geolocation (zero GPS battery drain!) with clean Mexico fallback
+        val geo = runCatching {
+            val text = httpGet("https://get.geojs.io/v1/ip/geo.json")
+            val dto = json.decodeFromString<GeoIpDto>(text)
+            dto
+        }.getOrElse { GeoIpDto(city = "Tu ubicación", latitude = 19.4326, longitude = -99.1332) }
+
+        val url = "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=${geo.latitude}&longitude=${geo.longitude}" +
+            "&current=temperature_2m,weather_code,is_day" +
+            "&hourly=temperature_2m,weather_code" +
+            "&daily=temperature_2m_max,temperature_2m_min" +
+            "&timezone=auto&forecast_days=1"
+        val body = httpGet(url)
+        val dto = json.decodeFromString<OpenMeteoDto>(body)
+        val cur = dto.current ?: return LiveWeatherState()
+        val temp = cur.temperature_2m.roundToInt()
+        val high = dto.daily?.temperature_2m_max?.firstOrNull()?.roundToInt() ?: (temp + 3)
+        val low = dto.daily?.temperature_2m_min?.firstOrNull()?.roundToInt() ?: (temp - 5)
+
+        val currentHour = java.time.LocalTime.now().hour
+        val hourlySlots = mutableListOf<HourlyWeatherSlot>()
+        val times = dto.hourly?.time.orEmpty()
+        val temps = dto.hourly?.temperature_2m.orEmpty()
+        val codes = dto.hourly?.weather_code.orEmpty()
+        for (offset in 0..3) {
+            val idx = (currentHour + offset).coerceIn(0, (temps.size - 1).coerceAtLeast(0))
+            if (idx < temps.size && idx < codes.size) {
+                val label = if (offset == 0) "Ahora" else {
+                    times.getOrNull(idx)?.substringAfter("T")?.take(2)?.let { "${it}h" } ?: "+${offset}h"
+                }
+                hourlySlots.add(HourlyWeatherSlot(label, temps[idx].roundToInt(), codes[idx]))
+            }
+        }
+
+        return LiveWeatherState(
+            city = geo.city.ifBlank { "Clima local" },
+            tempC = temp,
+            highC = high,
+            lowC = low,
+            conditionLabel = wmoDescriptionEs(cur.weather_code),
+            weatherCode = cur.weather_code,
+            isDay = cur.is_day == 1,
+            hourly = if (hourlySlots.size >= 4) hourlySlots else LiveWeatherState().hourly,
+            isLoaded = true
+        )
+    }
+
+    private fun httpGet(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            setRequestProperty("User-Agent", "GlassOS26-Launcher")
+        }
+        return try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun wmoDescriptionEs(code: Int): String = when (code) {
+        0 -> "Despejado"
+        1 -> "Mayormente despejado"
+        2 -> "Parcialmente nublado"
+        3 -> "Nublado"
+        45, 48 -> "Neblina"
+        51, 53, 55 -> "Llovizna"
+        61, 63, 65 -> "Lluvia"
+        71, 73, 75 -> "Nieve"
+        80, 81, 82 -> "Chubascos"
+        95, 96, 99 -> "Tormenta"
+        else -> "Nublado"
+    }
+}
+
+@Composable
+fun rememberLiveWeatherState(): LiveWeatherState {
+    var state by remember { mutableStateOf(LiveWeatherState()) }
+    LaunchedEffect(Unit) {
+        state = WeatherCacheStore.getOrRefresh()
+    }
+    return state
+}

@@ -139,11 +139,12 @@ fun IosAppIcon(
 ) {
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
+    val packPkg = LocalIconPackPackage.current
     val boundsRegistry = LocalIconBoundsRegistry.current
     val landingEvent = LocalLandingIconEvent.current
     val isOutgoingNative = LocalOutgoingIconKey.current == app.key
-    val liveType = remember(app.packageName, useIosPack) {
-        if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+    val liveType = remember(app.packageName, useIosPack, packPkg) {
+        if (packPkg == null) Ios26IconPack.liveIconTypeFor(app) else null
     }
 
     val interactionSource = remember { MutableInteractionSource() }

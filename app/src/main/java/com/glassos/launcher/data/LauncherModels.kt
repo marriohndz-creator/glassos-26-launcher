@@ -58,11 +58,13 @@ sealed interface HomeItem {
 
 @Serializable
 enum class BuiltInWidgetType(val displayName: String, val subtitle: String) {
-    SMART_STACK("Resumen Glass 26", "Hora, fecha y batería en un solo módulo"),
-    CLOCK("Reloj", "Reloj analógico y digital estilo iOS 26"),
-    CALENDAR("Calendario", "Día actual y vista mensual rápida"),
-    BATTERY("Batería Pixel", "Nivel de carga con aro Liquid Glass"),
-    NOTE("Nota rápida", "Recordatorio fijado en tu pantalla")
+    SMART_STACK("Clima 26", "Pronóstico atmosférico en vivo con cielo dinámico"),
+    MEDIA("Música en vivo", "Carátula real y controles de reproducción"),
+    CLOCK("Reloj 26", "Esfera minimalista y hora tabular iOS 26"),
+    CALENDAR("Calendario", "Fecha actual y vista mensual translúcida"),
+    BATTERY("Baterías", "Indicador limpio estilo Apple Batteries"),
+    NOTE("Notas", "Nota rápida con cabecera ámbar iOS"),
+    ANDROID_WIDGET("Widget Android", "Widget nativo de cualquier app instalada")
 }
 
 @Serializable
@@ -78,7 +80,8 @@ data class HomeWidgetItem(
     val type: BuiltInWidgetType,
     val size: WidgetSize,
     val pageIndex: Int = 0,
-    val noteText: String = "Toca para escribir una nota rápida…"
+    val noteText: String = "Toca para escribir una nota rápida…",
+    val appWidgetId: Int? = null
 )
 
 @Serializable
@@ -97,13 +100,15 @@ data class LauncherSettings(
     val showLabels: Boolean = true,
     val largeIcons: Boolean = false,
     val columns: Int = 4,
-    val glassIntensity: Float = 0.55f,
+    val glassIntensity: Float = 0.58f,
     val showSearchPill: Boolean = true,
     val enableBadges: Boolean = true,
     val enableHaptics: Boolean = true,
-    val useIos26IconPack: Boolean = true,
+    val useIos26IconPack: Boolean = false,
     val iconPackPackage: String? = null,
     val useBuiltInIosWallpaper: Boolean = false,
+    val useCustomWallpaper: Boolean = false,
+    val customWallpaperVersion: Int = 0,
     val rightSwipeNotifications: Boolean = true
 )
 

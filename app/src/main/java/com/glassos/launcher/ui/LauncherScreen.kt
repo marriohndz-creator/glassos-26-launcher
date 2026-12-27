@@ -81,7 +81,10 @@ import com.glassos.launcher.R
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
+import com.glassos.launcher.system.LocalAppWidgetHostManager
 import com.glassos.launcher.system.LocalWallpaperEnv
+import com.glassos.launcher.system.rememberLiveMediaState
+import com.glassos.launcher.system.rememberLiveWeatherState
 import com.glassos.launcher.system.rememberSystemSnapshot
 import com.glassos.launcher.system.rememberWallpaperEnvironment
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
@@ -127,10 +130,15 @@ private fun expandSystemNotificationsPanel(context: Context) {
 fun LauncherScreen(
     viewModel: LauncherViewModel,
     homePressEvents: SharedFlow<Unit>,
-    onRequestDefaultLauncher: () -> Unit
+    onRequestDefaultLauncher: () -> Unit,
+    onPickCustomWallpaper: () -> Unit,
+    onRequestAddAndroidWidget: (Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val snapshot by rememberSystemSnapshot()
+    val weather = rememberLiveWeatherState()
+    val (mediaState, mediaController) = rememberLiveMediaState()
+    val widgetHostManager = LocalAppWidgetHostManager.current
     val activityContext = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
@@ -138,7 +146,11 @@ fun LauncherScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val settings = state.layout.settings
-    val wallpaperEnv = rememberWallpaperEnvironment(settings.useBuiltInIosWallpaper)
+    val wallpaperEnv = rememberWallpaperEnvironment(
+        useBuiltInIosWallpaper = settings.useBuiltInIosWallpaper,
+        useCustomWallpaper = settings.useCustomWallpaper,
+        customWallpaperVersion = settings.customWallpaperVersion
+    )
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val homePageCount = state.layout.pages.size.coerceAtLeast(1)
     val totalPages = homePageCount + 1 // Last page = App Library
@@ -154,13 +166,13 @@ fun LauncherScreen(
     val wallpaperManager = remember(activityContext) {
         runCatching { WallpaperManager.getInstance(activityContext) }.getOrNull()
     }
-    LaunchedEffect(pagerState, totalPages, settings.useBuiltInIosWallpaper) {
+    LaunchedEffect(pagerState, totalPages, settings.useBuiltInIosWallpaper, settings.useCustomWallpaper) {
         val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
         runCatching { wallpaperManager?.setWallpaperOffsetSteps(1f / maxIdx, 1f) }
         snapshotFlow {
             ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx).coerceIn(0f, 1f)
         }.collect { fraction ->
-            if (!settings.useBuiltInIosWallpaper) {
+            if (!settings.useBuiltInIosWallpaper && !settings.useCustomWallpaper) {
                 val token = view.windowToken
                 if (token != null) {
                     runCatching { wallpaperManager?.setWallpaperOffsets(token, fraction, 0.5f) }
@@ -365,22 +377,32 @@ fun LauncherScreen(
         LocalOverscrollConfiguration provides null
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (settings.useBuiltInIosWallpaper) {
+            val customWallBmp = wallpaperEnv.customWallpaperBitmap
+            val parallaxModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+                    val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
+                        .coerceIn(0f, 1f)
+                    scaleX = 1.12f
+                    scaleY = 1.12f
+                    translationX = -(frac - 0.5f) * 60f
+                }
+                .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
+
+            if (settings.useCustomWallpaper && customWallBmp != null) {
+                Image(
+                    bitmap = customWallBmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = parallaxModifier
+                )
+            } else if (settings.useBuiltInIosWallpaper) {
                 Image(
                     painter = painterResource(id = R.drawable.ios26_wallpaper),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
-                            val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
-                                .coerceIn(0f, 1f)
-                            scaleX = 1.12f
-                            scaleY = 1.12f
-                            translationX = -(frac - 0.5f) * 60f
-                        }
-                        .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
+                    modifier = parallaxModifier
                 )
             }
 
@@ -620,6 +642,9 @@ fun LauncherScreen(
                                 appsByKey = state.appsByKey,
                                 badgesByPackage = state.badgesByPackage,
                                 snapshot = snapshot,
+                                weather = weather,
+                                mediaState = mediaState,
+                                mediaController = mediaController,
                                 iconCache = viewModel.iconCache,
                                 settings = settings,
                                 isJiggleMode = state.isJiggleMode,
@@ -644,12 +669,35 @@ fun LauncherScreen(
                                 onRemoveAppInJiggle = { app, rect ->
                                     viewModel.showContextMenu(app, page, null, isInDock = false, sourceBounds = rect)
                                 },
-                                onRemoveWidget = { widgetId -> viewModel.removeWidget(widgetId) },
+                                onRemoveWidget = { widgetId ->
+                                    val removedAndroidId = viewModel.removeWidget(widgetId)
+                                    if (removedAndroidId != null) {
+                                        widgetHostManager?.deleteAppWidgetId(removedAndroidId)
+                                    }
+                                },
                                 onWidgetClick = { widget ->
                                     if (state.isJiggleMode) return@HomePageGrid
                                     when (widget.type) {
                                         BuiltInWidgetType.NOTE -> viewModel.setEditingNoteWidget(widget.id)
-                                        BuiltInWidgetType.SMART_STACK -> viewModel.openSpotlight()
+                                        BuiltInWidgetType.SMART_STACK -> {
+                                            val weatherApp = state.allApps.firstOrNull {
+                                                it.packageName.contains("weather", ignoreCase = true)
+                                            }
+                                            if (weatherApp != null) launchFromIcon(weatherApp, null)
+                                            else viewModel.openSpotlight()
+                                        }
+                                        BuiltInWidgetType.MEDIA -> {
+                                            val pkg = mediaState.packageName
+                                            val playerApp = if (pkg != null) {
+                                                state.allApps.firstOrNull { it.packageName == pkg }
+                                            } else {
+                                                state.allApps.firstOrNull {
+                                                    it.packageName.contains("spotify", ignoreCase = true) ||
+                                                        it.packageName.contains("music", ignoreCase = true)
+                                                }
+                                            }
+                                            if (playerApp != null) launchFromIcon(playerApp, null)
+                                        }
                                         BuiltInWidgetType.CLOCK -> {
                                             state.allApps.firstOrNull { it.packageName.contains("clock", ignoreCase = true) }
                                                 ?.let { launchFromIcon(it, null) }
@@ -659,6 +707,7 @@ fun LauncherScreen(
                                                 ?.let { launchFromIcon(it, null) }
                                         }
                                         BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
+                                        BuiltInWidgetType.ANDROID_WIDGET -> Unit
                                     }
                                 },
                                 onDraggingStateChange = { dragging -> isDraggingItem = dragging },
@@ -868,6 +917,7 @@ fun LauncherScreen(
                 installedIconPacks = state.installedIconPacks,
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onUpdateSettings = { viewModel.updateSettings(it) },
+                onPickCustomWallpaper = onPickCustomWallpaper,
                 onSetDefaultLauncher = {
                     viewModel.setSettingsOpen(false)
                     onRequestDefaultLauncher()
@@ -880,7 +930,8 @@ fun LauncherScreen(
                 visible = state.isWidgetGalleryOpen,
                 currentPage = clampedHomePage,
                 onDismiss = { viewModel.setWidgetGalleryOpen(false) },
-                onAddWidget = { type, size, pageIdx -> viewModel.addWidget(type, size, pageIdx) }
+                onAddWidget = { type, size, pageIdx -> viewModel.addWidget(type, size, pageIdx) },
+                onAddAndroidWidget = onRequestAddAndroidWidget
             )
 
             // --- OVERLAY 7: FOLDER PICKER & NOTE EDITOR ---
