@@ -31,12 +31,12 @@ mid=[q for q in nodes() if H*.25<q[2]<H*.75 and q[0]]
 app=next((q[0] for q in mid if q[0] in('Photos','Maps','Gmail','Clock','YouTube')),None)
 if app and lp(app):
     shot('03-menu'); tap('Más opciones'); shot('04-menu-mas'); sh('input keyevent BACK'); time.sleep(1.5)
-for f in('Social','Trabajo','Ocio','Utilidades'):
+for f in('Ocio','Social','Trabajo','Utilidades'):
     q=next((n for n in nodes() if n[0]==f),None)
     if q: sh(f'input tap {q[1]} {q[2]-90}'); time.sleep(2.5); shot('05-carpeta'); sh('input keyevent BACK'); time.sleep(1.5); break
 L=f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'
 sh(L); time.sleep(2.5); shot('06-biblioteca'); home()
-sh(f'input swipe {W//3} {int(H*.6)} {W//3} {int(H*.85)} 250'); time.sleep(3); shot('07-spotlight'); sh('input keyevent BACK'); time.sleep(1); home()
+sh(f'input swipe {W//3} {int(H*.50)} {W//3} {int(H*.80)} 250'); time.sleep(3); shot('07-spotlight'); sh('input keyevent BACK'); time.sleep(1); home()
 sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.72)} 900'); time.sleep(2); shot('08-edicion')
 if tap('Cristal 26'):
     shot('09-panel-estilo'); tap('Diseño'); shot('10-panel-diseno'); tap('Sistema'); shot('11-panel-sistema')
