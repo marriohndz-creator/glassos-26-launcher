@@ -352,10 +352,17 @@ private fun CategoryPod(
             text = title,
             color = Color.White.copy(alpha = 0.94f),
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.Black.copy(alpha = 0.60f),
+                    offset = androidx.compose.ui.geometry.Offset(0f, 1.5f),
+                    blurRadius = 8f
+                )
+            )
         )
     }
 }
@@ -584,7 +591,7 @@ fun ExpandedCategoryOverlay(
     IosOriginPopContainer(
         target = category,
         sourceBounds = sourceBounds,
-        scrimMaxAlpha = 0.42f,
+        scrimMaxAlpha = 0.14f,
         onProgressChanged = onProgressChanged,
         onDismiss = onDismiss
     ) { activeCategory ->
@@ -611,8 +618,7 @@ fun ExpandedCategoryOverlay(
                         onClick = {}
                     ),
                 shape = RoundedCornerShape(36.dp),
-                intensity = (glassIntensity + 0.22f).coerceAtMost(1f),
-                darkBackdrop = true,
+                intensity = 1f,
                 elevation = 20.dp
             ) {
                 LazyVerticalGrid(

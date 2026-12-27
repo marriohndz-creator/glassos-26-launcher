@@ -235,9 +235,9 @@ fun IosFolderTile(
                 textAlign = TextAlign.Center,
                 style = TextStyle(
                     shadow = Shadow(
-                        color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.52f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 3.5f
+                        color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.78f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 8f
                     )
                 ),
                 modifier = Modifier
@@ -277,7 +277,7 @@ fun ExpandedFolderOverlay(
     IosOriginPopContainer(
         target = folder,
         sourceBounds = sourceBounds,
-        scrimMaxAlpha = 0.38f,
+        scrimMaxAlpha = 0.14f,
         onProgressChanged = onProgressChanged,
         onDismiss = {
             if (folder != null && latestTitle.isNotBlank() && latestTitle != folder.name) {
@@ -335,8 +335,8 @@ fun ExpandedFolderOverlay(
                         onClick = {}
                     ),
                 shape = RoundedCornerShape(38.dp),
-                intensity = (glassIntensity + 0.18f).coerceAtMost(1f),
-                darkBackdrop = true,
+                // The whole Home is blurred behind it, so clear glass reads well and keeps its colour
+                intensity = 1f,
                 elevation = 20.dp
             ) {
                 LazyVerticalGrid(

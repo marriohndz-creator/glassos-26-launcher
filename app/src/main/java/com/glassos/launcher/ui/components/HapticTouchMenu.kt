@@ -175,7 +175,7 @@ fun HapticTouchMenuOverlay(
                         MenuActionRow(shortcut.label, Icons.Rounded.Bolt, onClick = { onShortcutClick(shortcut) })
                     }
                     if (onMoveToNextPage != null) {
-                        MenuActionRow("Mover a siguiente página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
+                        MenuActionRow("Pasar a otra página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
                     }
                     MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
                     MenuActionRow("Ajustes Cristal 26", Icons.Rounded.Palette, onClick = onOpenLauncherSettings)
