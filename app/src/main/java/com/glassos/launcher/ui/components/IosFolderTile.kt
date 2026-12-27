@@ -95,7 +95,7 @@ fun IosFolderTile(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
     val interactionSource = remember { MutableInteractionSource() }
     val pressedState = remember { mutableStateOf(false) }
     val isPressed by pressedState
@@ -183,7 +183,7 @@ fun IosFolderTile(
                                 val idx = row * 3 + col
                                 val child = previewApps.getOrNull(idx)
                                 if (child != null) {
-                                    val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(child) else null
+                                    val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(child) else null
                                     val bmp = if (liveType == null) rememberAppIconBitmap(child, iconCache) else null
                                     IosIconTile(
                                         bitmap = bmp,

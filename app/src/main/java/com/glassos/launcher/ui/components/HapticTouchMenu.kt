@@ -98,7 +98,7 @@ fun HapticTouchMenuOverlay(
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit
 ) {
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
 
     AnchoredPopupScaffold(
         target = target,
@@ -106,7 +106,7 @@ fun HapticTouchMenuOverlay(
         onProgressChanged = onProgressChanged,
         onDismiss = onDismiss,
         liftedAnchor = { activeTarget, bounds, p ->
-            val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
+            val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
             val bitmap = if (liveType == null) rememberAppIconBitmap(activeTarget.app, iconCache) else null
             val density = LocalDensity.current
             val tileSize = if (bounds != null && bounds.width() > 0) {
