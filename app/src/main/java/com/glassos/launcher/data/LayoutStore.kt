@@ -133,7 +133,9 @@ class LayoutStore(private val context: Context) {
                         val validChildren = item.appKeys.filter { it in validKeys && usedKeys.add(it) }
                         when {
                             validChildren.isEmpty() -> null
-                            validChildren.size == 1 -> HomeItem.AppSlot(id = item.id, appKey = validChildren.first())
+                            // Only collapse if apps were uninstalled; a folder the user made with one app stays
+                            validChildren.size == 1 && item.appKeys.size > 1 ->
+                                HomeItem.AppSlot(id = item.id, appKey = validChildren.first())
                             else -> item.copy(appKeys = validChildren)
                         }
                     }
