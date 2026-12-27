@@ -1,5 +1,6 @@
 package com.glassos.launcher.system
 
+import android.graphics.ImageDecoder
 import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.Context
@@ -93,20 +94,15 @@ object CustomWallpaperStorage {
 
     suspend fun saveFromUri(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            val resolver = context.contentResolver
-            // First decode bounds so huge 50MP Pixel photos downscale cleanly to crisp screen resolution
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-            val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
-            var sample = 1
-            while (maxDim / sample > 2600) sample *= 2
-
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            // ImageDecoder applies the EXIF rotation, so portrait camera photos no longer come in sideways
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            val bmp = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val maxDim = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 2600) sample *= 2
+                decoder.setTargetSampleSize(sample)
             }
-            val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
-                ?: return@runCatching false
 
             val outFile = file(context)
             FileOutputStream(outFile).use { fos ->

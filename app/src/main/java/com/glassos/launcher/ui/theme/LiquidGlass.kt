@@ -175,15 +175,15 @@ class IosSquircleShape(val cornerFraction: Float = 0.225f) : Shape {
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density
-    ): Outline {
-        val w = size.width
-        val h = size.height
+    ): Outline = Outline.Generic(path(size.width, size.height))
+
+    fun path(w: Float, h: Float): Path {
         val minDim = minOf(w, h)
         val r = (minDim * cornerFraction).coerceAtMost(minDim / 2f)
         val s = (r * 1.28f).coerceAtMost(minDim / 2f)
         val c = r * 0.45f
 
-        val path = Path().apply {
+        return Path().apply {
             moveTo(s, 0f)
             lineTo(w - s, 0f)
             cubicTo(w - c, 0f, w, c, w, s)
@@ -195,7 +195,6 @@ class IosSquircleShape(val cornerFraction: Float = 0.225f) : Shape {
             cubicTo(0f, c, c, 0f, s, 0f)
             close()
         }
-        return Outline.Generic(path)
     }
 
     override fun equals(other: Any?): Boolean =

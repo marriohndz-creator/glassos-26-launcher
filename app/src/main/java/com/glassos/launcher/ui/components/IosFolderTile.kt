@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.runtime.State
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
@@ -16,7 +17,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +53,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -97,19 +96,20 @@ fun IosFolderTile(
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedState = remember { mutableStateOf(false) }
+    val isPressed by pressedState
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.89f else 1f,
         animationSpec = IosMotion.tapBounce(),
         label = "folderTileScale"
     )
 
-    var windowRect by remember { mutableStateOf<Rect?>(null) }
+    val placed = remember { CoordinatesHolder() }
 
-    val jiggleAngle = if (isJiggleMode) {
+    val jiggleAngle: State<Float>? = if (isJiggleMode) {
         val phase = remember(folder.id) { (abs(folder.id.hashCode()) % 6) * 26 }
         val infinite = rememberInfiniteTransition(label = "folderJiggle")
-        val a by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = -1.9f,
             targetValue = 1.9f,
             animationSpec = infiniteRepeatable(
@@ -119,8 +119,7 @@ fun IosFolderTile(
             ),
             label = "folderAngle"
         )
-        a
-    } else 0f
+    } else null
 
     val previewApps = remember(folder.appKeys, appsByKey) {
         folder.appKeys.take(9).mapNotNull { appsByKey[it] }
@@ -131,8 +130,9 @@ fun IosFolderTile(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                rotationZ = jiggleAngle
+                rotationZ = jiggleAngle?.value ?: 0f
             }
+            .instantPress(pressedState)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -140,13 +140,13 @@ fun IosFolderTile(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
-                    onClick(windowRect)
+                    onClick(placed.rootRect())
                 },
                 onLongClick = {
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
-                    onLongClick(windowRect)
+                    onLongClick(placed.rootRect())
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -158,13 +158,9 @@ fun IosFolderTile(
             LiquidGlassSurface(
                 modifier = Modifier
                     .size(iconSize)
-                    .onGloballyPositioned { coords ->
-                        val b = coords.boundsInRoot()
-                        windowRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                    },
+                    .onGloballyPositioned { placed.coordinates = it },
                 shape = FolderSquircleShape,
-                intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
-                elevation = 8.dp
+                intensity = (glassIntensity + 0.12f).coerceAtMost(1f)
             ) {
                 val miniSize = (iconSize - 17.dp) / 3f
                 Column(
@@ -290,7 +286,7 @@ fun ExpandedFolderOverlay(
             focusManager.clearFocus()
             onDismiss()
         }
-    ) { activeFolder, _ ->
+    ) { activeFolder ->
         val childApps = remember(activeFolder.appKeys, appsByKey) {
             activeFolder.appKeys.mapNotNull { appsByKey[it] }
         }

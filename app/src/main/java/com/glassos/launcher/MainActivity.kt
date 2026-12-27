@@ -1,5 +1,6 @@
 package com.glassos.launcher
 
+import android.os.Build
 import android.app.Activity
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
@@ -110,6 +111,12 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+
+        // Android 15+: do not trade frame rate for power while something is actually animating.
+        // Nothing is drawn at rest, so this costs nothing there.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.setFrameRatePowerSavingsBalanced(false)
+        }
 
         setContent {
             GlassOSTheme {

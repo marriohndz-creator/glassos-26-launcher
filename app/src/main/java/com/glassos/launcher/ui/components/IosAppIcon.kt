@@ -1,5 +1,16 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
+import androidx.compose.runtime.MutableState
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
@@ -17,7 +28,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,10 +101,46 @@ data class LandingIconEvent(
 val LocalIos26IconPackEnabled = compositionLocalOf { true }
 val LocalIconPackPackage = compositionLocalOf<String?> { null }
 val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
-val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, Rect>?> { null }
-val LocalLandingIconEvent = compositionLocalOf<LandingIconEvent?> { null }
-val LocalLaunchingIconKey = compositionLocalOf<String?> { null }
-val LocalOutgoingIconKey = compositionLocalOf<String?> { null }
+val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, LayoutCoordinates>?> { null }
+
+// These carry State holders, not values: launching or returning updates one icon instead of
+// recomposing every icon on screen right when the system transition starts.
+val LocalLandingIconEvent = staticCompositionLocalOf<State<LandingIconEvent?>> { mutableStateOf(null) }
+val LocalOutgoingIconKey = staticCompositionLocalOf<State<String?>> { mutableStateOf(null) }
+
+/** Last known coordinates, resolved to a Rect only when tapped instead of on every scrolled frame. */
+class CoordinatesHolder {
+    var coordinates: LayoutCoordinates? = null
+
+    fun rootRect(): Rect? = coordinates?.rootRectOrNull()
+}
+
+fun LayoutCoordinates.rootRectOrNull(): Rect? {
+    if (!isAttached) return null
+    val b = boundsInRoot()
+    val r = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+    return if (r.width() > 0 && r.height() > 0) r else null
+}
+
+/**
+ * Reports the finger going down immediately. Inside a pager, clickable waits ~100 ms before it reports
+ * a press (it might be a swipe), which made icons react late. Releases as soon as the finger drags.
+ */
+fun Modifier.instantPress(pressed: MutableState<Boolean>): Modifier = pointerInput(pressed) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        pressed.value = true
+        try {
+            while (true) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            }
+        } finally {
+            pressed.value = false
+        }
+    }
+}
 
 private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "MX"))
 
@@ -142,13 +188,17 @@ fun IosAppIcon(
     val packPkg = LocalIconPackPackage.current
     val boundsRegistry = LocalIconBoundsRegistry.current
     val landingEvent = LocalLandingIconEvent.current
-    val isOutgoingNative = LocalOutgoingIconKey.current == app.key
+    val outgoingKey = LocalOutgoingIconKey.current
+    val isOutgoingNative by remember(outgoingKey, app.key) {
+        derivedStateOf { outgoingKey.value == app.key }
+    }
     val liveType = remember(app.packageName, useIosPack, packPkg) {
         if (packPkg == null) Ios26IconPack.liveIconTypeFor(app) else null
     }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedState = remember { mutableStateOf(false) }
+    val isPressed by pressedState
     val pressScale by animateFloatAsState(
         targetValue = when {
             isOutgoingNative -> 0.88f
@@ -161,9 +211,14 @@ fun IosAppIcon(
 
     // Clean, subtle organic landing pulse on the exact icon of the app you just returned from
     val catchScale = remember { androidx.compose.animation.core.Animatable(1f) }
-    val landingTriggerForThisApp = if (landingEvent?.appKey == app.key) landingEvent.triggerId else 0
+    val landingTriggerForThisApp by remember(landingEvent, app.key) {
+        derivedStateOf { landingEvent.value?.takeIf { it.appKey == app.key }?.triggerId ?: 0 }
+    }
+    // An icon composed after the return (e.g. paging back) must not replay the old bounce
+    var handledLanding by remember(app.key) { mutableIntStateOf(landingTriggerForThisApp) }
     LaunchedEffect(landingTriggerForThisApp) {
-        if (landingTriggerForThisApp > 0) {
+        if (landingTriggerForThisApp > 0 && landingTriggerForThisApp != handledLanding) {
+            handledLanding = landingTriggerForThisApp
             catchScale.snapTo(1.10f)
             catchScale.animateTo(
                 targetValue = 1f,
@@ -175,14 +230,14 @@ fun IosAppIcon(
         }
     }
 
-    var rootRect by remember { mutableStateOf<Rect?>(null) }
+    val placed = remember { CoordinatesHolder() }
 
     // Jiggle animation ONLY runs while isJiggleMode is true — 0% idle cost!
-    val jiggleRotation = if (isJiggleMode) {
+    val jiggleRotation: State<Float>? = if (isJiggleMode) {
         val phaseOffset = remember(app.key) { (abs(app.key.hashCode()) % 7) * 28 }
         val duration = remember(app.key) { 125 + (abs(app.key.hashCode()) % 3) * 14 }
         val infinite = rememberInfiniteTransition(label = "jiggle")
-        val angle by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = -2.0f,
             targetValue = 2.0f,
             animationSpec = infiniteRepeatable(
@@ -192,9 +247,8 @@ fun IosAppIcon(
             ),
             label = "jiggleAngle"
         )
-        angle
     } else {
-        0f
+        null
     }
 
     val bitmap = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
@@ -205,8 +259,9 @@ fun IosAppIcon(
                 val combined = pressScale * catchScale.value
                 scaleX = combined
                 scaleY = combined
-                rotationZ = jiggleRotation
+                rotationZ = jiggleRotation?.value ?: 0f
             }
+            .instantPress(pressedState)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -214,13 +269,13 @@ fun IosAppIcon(
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
-                    onClick(rootRect)
+                    onClick(placed.rootRect())
                 },
                 onLongClick = {
                     if (enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
-                    onLongClick(rootRect)
+                    onLongClick(placed.rootRect())
                 }
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -239,12 +294,8 @@ fun IosAppIcon(
                 size = iconSize,
                 liveIconType = liveType,
                 modifier = Modifier.onGloballyPositioned { coords ->
-                    val b = coords.boundsInRoot()
-                    val r = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                    rootRect = r
-                    if (r.width() > 0 && r.height() > 0) {
-                        boundsRegistry?.put(app.key, r)
-                    }
+                    placed.coordinates = coords
+                    boundsRegistry?.put(app.key, coords)
                 }
             )
 
@@ -286,7 +337,7 @@ fun IosAppIcon(
                         .combinedClickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { onRemoveInJiggle(rootRect) }
+                            onClick = { onRemoveInJiggle(placed.rootRect()) }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -396,11 +447,7 @@ fun IosIconTile(
 
     val borderBrush = remember(iconStyle, tintColor, glassIntensity) {
         when (iconStyle) {
-            IconStyle.CLASSIC -> Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = 0.22f),
-                0.5f to Color.Transparent,
-                1.0f to Color.Black.copy(alpha = 0.12f)
-            )
+            IconStyle.CLASSIC -> null
             IconStyle.LIQUID_GLASS -> Brush.linearGradient(
                 0.0f to Color.White.copy(alpha = 0.62f),
                 0.40f to Color.White.copy(alpha = 0.12f),
@@ -419,22 +466,11 @@ fun IosIconTile(
         }
     }
 
-    // Icons are never lenses: the artwork stays flat and sharp, and "Cristal" is only a lighter tile
-    // with a glass rim. This also saves one shader per icon.
-    val glassTileModifier = Modifier
-        .shadow(
-            elevation = 3.dp,
-            shape = DefaultSquircleShape,
-            ambientColor = Color.Black.copy(alpha = 0.20f),
-            spotColor = Color.Black.copy(alpha = 0.28f)
-        )
-        .clip(DefaultSquircleShape)
-        .background(tileBackground)
-
+    // Icons are never lenses, cast no shadow and are never clipped: the bitmap already carries its
+    // squircle, so a normal icon costs a single textured quad per frame.
     Box(
         modifier = modifier
             .size(size)
-            .then(glassTileModifier)
             .drawWithCache {
                 val topOpticalSheen = when (iconStyle) {
                     IconStyle.LIQUID_GLASS -> Brush.verticalGradient(
@@ -454,23 +490,19 @@ fun IosIconTile(
                     )
                     IconStyle.CLASSIC -> null
                 }
+                val outline = DefaultSquircleShape.createOutline(this.size, layoutDirection, this)
+                val rimWidth = when (iconStyle) {
+                    IconStyle.LIQUID_GLASS -> 0.8.dp
+                    else -> 0.6.dp
+                }.toPx()
                 onDrawWithContent {
+                    if (tileBackground.alpha > 0f) drawOutline(outline, tileBackground)
                     drawContent()
-                    if (topOpticalSheen != null) {
-                        drawRect(brush = topOpticalSheen)
-                    }
+                    if (topOpticalSheen != null) drawOutline(outline, topOpticalSheen)
+                    if (borderBrush != null) drawOutline(outline, borderBrush, style = Stroke(rimWidth))
                 }
             }
-            .border(
-                width = when (iconStyle) {
-                    IconStyle.LIQUID_GLASS -> 0.8.dp
-                    IconStyle.TINTED -> 0.65.dp
-                    IconStyle.DARK -> 0.55.dp
-                    IconStyle.CLASSIC -> 0.45.dp
-                },
-                brush = borderBrush,
-                shape = DefaultSquircleShape
-            ),
+            .then(if (liveIconType != null) Modifier.clip(DefaultSquircleShape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -490,7 +522,6 @@ fun IosIconTile(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(insetPadding)
-                        .clip(DefaultSquircleShape)
                 )
             }
             else -> {

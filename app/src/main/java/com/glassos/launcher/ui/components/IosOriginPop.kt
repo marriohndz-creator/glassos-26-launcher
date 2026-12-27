@@ -1,9 +1,9 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.ui.draw.drawBehind
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -33,7 +33,7 @@ fun <T> IosOriginPopContainer(
     scrimMaxAlpha: Float = 0.40f,
     onProgressChanged: (Float) -> Unit = {},
     onDismiss: () -> Unit,
-    content: @Composable BoxScope.(T, Float) -> Unit
+    content: @Composable BoxScope.(T) -> Unit
 ) {
     var renderedTarget by remember { mutableStateOf(target) }
     var activeBounds by remember { mutableStateOf(sourceBounds) }
@@ -75,18 +75,20 @@ fun <T> IosOriginPopContainer(
     }
 
     val current = renderedTarget ?: return
-    val p = progress.value
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = (scrimMaxAlpha * p).coerceIn(0f, 1f)))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {
-                    if (target != null) onDismiss()
-                }
+            .drawBehind { drawRect(Color.Black, alpha = (scrimMaxAlpha * progress.value).coerceIn(0f, 1f)) }
+            .then(
+                // Once closing, let taps through instead of swallowing them until the spring settles
+                if (target != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+                } else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -95,6 +97,7 @@ fun <T> IosOriginPopContainer(
 
         Box(
             modifier = Modifier.graphicsLayer {
+                val p = progress.value
                 val b = activeBounds
                 val inv = 1f - p
                 if (b != null && b.width() > 0 && b.height() > 0) {
@@ -115,7 +118,7 @@ fun <T> IosOriginPopContainer(
             },
             contentAlignment = Alignment.Center
         ) {
-            content(current, p)
+            content(current)
         }
     }
 }
