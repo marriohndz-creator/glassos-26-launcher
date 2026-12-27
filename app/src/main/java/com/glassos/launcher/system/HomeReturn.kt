@@ -32,7 +32,7 @@ class HomeReturnContract private constructor(
             })
         }
         val reply = Message.obtain().apply {
-            copyFrom(callback)
+            copyFrom(this@HomeReturnContract.callback)
             data = Bundle().apply {
                 putParcelable(EXTRA_ICON_POSITION, iconPosition)
                 putParcelable(EXTRA_ON_FINISH, finish)
