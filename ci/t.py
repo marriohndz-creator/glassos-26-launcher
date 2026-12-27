@@ -37,11 +37,19 @@ perf('spotlight',[D,'input keyevent BACK','input keyevent BACK'],5)
 sp.Popen(f'adb shell input swipe {W//3} {int(H*.45)} {W//3} {int(H*.56)} 4000',shell=True); time.sleep(3.2); shot('09-tirando'); time.sleep(3)
 sh(D); time.sleep(2.5); shot('10-spotlight'); sh('input keyevent HOME'); time.sleep(2)
 sh('input keyevent HOME'); time.sleep(2)
-fol=[n for n in nodes() if n[0] in('Utilidades','Social','Redes','Productividad','Herramientas','Sistema','Entretenimiento','Fotos y video')]; print('nodes',[n[0] for n in nodes() if n[0]])
-if fol:
-    x,y=fol[0][1:]; perf('carpeta',[f'input tap {x} {y-90}','input keyevent BACK'],5); sh(f'input tap {x} {y-90}'); time.sleep(2); shot('11-carpeta'); sh('input keyevent BACK'); time.sleep(1.5)
-n=[q for q in nodes() if q[0] and q[2]>H*.3 and q[2]<H*.8]
-if n:
-    x,y=n[0][1:]; sh(f'input swipe {x} {y-90} {x} {y-90} 900'); time.sleep(2); shot('12-menu'); sh('input keyevent BACK'); time.sleep(1.5)
+
+def lp(txt):
+    for t,x,y in nodes():
+        if t==txt and y<H*.8: sh(f'input swipe {x} {y-90} {x} {y-90} 900'); time.sleep(2); return True
+if lp('Maps'):
+    shot('12-menu')
+    if tap('Mover a carpeta'): shot('13-selector'); tap('Crear',True); time.sleep(2)
+if lp('Gmail') and tap('Mover a carpeta'): tap('Carpeta',True); time.sleep(2)
+sh('input keyevent HOME'); time.sleep(2); shot('14-home-carpeta')
+f=[n for n in nodes() if n[0]=='Carpeta']
+if f:
+    x,y=f[0][1:]; perf('carpeta',[f'input tap {x} {y-90}','input keyevent BACK'],5); sh(f'input tap {x} {y-90}'); time.sleep(2); shot('11-carpeta'); sh('input keyevent BACK'); time.sleep(1.5)
+for t,x,y in nodes():
+    if t=='Settings': sh(f'input tap {x} {y-90}'); time.sleep(4); shot('15-app'); sh('input keyevent HOME'); time.sleep(3); shot('16-regreso'); break
 sh(f'dumpsys gfxinfo {P} reset'); time.sleep(10); print('IDLE',tag,re.findall(r'Total frames rendered: \d+',sh(f'dumpsys gfxinfo {P}')))
-c=sh('logcat -d'); print('CRASH',tag,'\n'.join(re.findall(r'.*(?:FATAL EXCEPTION|AndroidRuntime: .*).*',c)[:25])); print('SHADER',re.findall(r'.*(?:RuntimeShader|SkSL|skia).*',c)[:8])
+c=sh('logcat -d'); print('CRASH',tag,'\n'.join(re.findall(r'.*(?:FATAL EXCEPTION|E AndroidRuntime.*).*',c)[:25])); print('SHADER',re.findall(r'.*(?:RuntimeShader|SkSL|skia).*',c)[:8])
