@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
+import com.glassos.launcher.ui.theme.liquidGlass
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -182,7 +183,7 @@ fun LiquidGlassSegmented(
         val lift = lensLift.value.coerceIn(0f, 1.3f)
         val stretch = jellyStretch.value
 
-        // Floating Liquid Glass Selection Lens (transforms into crystal droplet while lifted!)
+        // Floating Liquid Glass Selection Lens (real GPU AGSL magnifying droplet while resting & lifted!)
         Box(
             modifier = Modifier
                 .width(segWidthDp)
@@ -193,29 +194,16 @@ fun LiquidGlassSegmented(
                     scaleX = baseScale * (1f + stretch)
                     scaleY = baseScale * (1f - stretch * 0.42f)
                 }
-                .shadow(
-                    elevation = (3f + lift * 9f).dp,
-                    shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = 0.24f),
-                    spotColor = Color.Black.copy(alpha = 0.34f)
-                )
-                .clip(pillShape)
-                .background(
-                    Brush.verticalGradient(
-                        0f to accentHighlight.copy(alpha = 0.30f - lift * 0.10f),
-                        0.5f to accentHighlight.copy(alpha = 0.18f - lift * 0.06f),
-                        1f to accentHighlight.copy(alpha = 0.26f - lift * 0.08f)
+                .then(
+                    Modifier.liquidGlass(
+                        shape = pillShape,
+                        intensity = (0.48f - lift * 0.20f).coerceIn(0.20f, 0.60f),
+                        tint = accentHighlight,
+                        elevation = (3f + lift * 9f).dp,
+                        bezelScale = 1.15f + lift * 0.25f,
+                        kind = com.glassos.launcher.ui.theme.LiquidGlassKind.LENS,
+                        causticGlow = lift > 0.1f
                     )
-                )
-                .border(
-                    width = (0.75f + lift * 0.45f).dp,
-                    brush = Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.72f + lift * 0.22f),
-                        0.38f to Color(0xFFA8E6FF).copy(alpha = 0.18f + lift * 0.24f),
-                        0.72f to Color.White.copy(alpha = 0.14f),
-                        1f to Color.White.copy(alpha = 0.50f + lift * 0.20f)
-                    ),
-                    shape = pillShape
                 )
         )
 

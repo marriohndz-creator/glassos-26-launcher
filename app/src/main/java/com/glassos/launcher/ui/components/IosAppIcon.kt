@@ -75,6 +75,7 @@ import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.theme.DefaultSquircleShape
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
+import com.glassos.launcher.ui.theme.liquidGlass
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
@@ -419,22 +420,37 @@ fun IosIconTile(
         }
     }
 
-    Box(
-        modifier = modifier
-            .size(size)
+    val glassTileModifier = if (iconStyle == IconStyle.LIQUID_GLASS) {
+        Modifier.liquidGlass(
+            shape = DefaultSquircleShape,
+            intensity = glassIntensity,
+            tint = tintColor,
+            elevation = 6.dp,
+            bezelScale = 0.92f,
+            kind = com.glassos.launcher.ui.theme.LiquidGlassKind.LENS,
+            causticGlow = true
+        )
+    } else {
+        Modifier
             .shadow(
-                elevation = if (iconStyle == IconStyle.LIQUID_GLASS) 5.dp else 3.dp,
+                elevation = 3.dp,
                 shape = DefaultSquircleShape,
                 ambientColor = Color.Black.copy(alpha = 0.20f),
                 spotColor = Color.Black.copy(alpha = 0.28f)
             )
             .clip(DefaultSquircleShape)
             .background(tileBackground)
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(glassTileModifier)
             .drawWithCache {
                 val topOpticalSheen = when (iconStyle) {
                     IconStyle.LIQUID_GLASS -> Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.22f),
-                        0.36f to Color.White.copy(alpha = 0.02f),
+                        0.0f to Color.White.copy(alpha = 0.20f),
+                        0.34f to Color.White.copy(alpha = 0.02f),
                         1.0f to Color.White.copy(alpha = 0.06f)
                     )
                     IconStyle.TINTED -> Brush.verticalGradient(
@@ -456,15 +472,18 @@ fun IosIconTile(
                     }
                 }
             }
-            .border(
-                width = when (iconStyle) {
-                    IconStyle.LIQUID_GLASS -> 0.7.dp
-                    IconStyle.TINTED -> 0.65.dp
-                    IconStyle.DARK -> 0.55.dp
-                    IconStyle.CLASSIC -> 0.45.dp
-                },
-                brush = borderBrush,
-                shape = DefaultSquircleShape
+            .then(
+                if (iconStyle != IconStyle.LIQUID_GLASS) {
+                    Modifier.border(
+                        width = when (iconStyle) {
+                            IconStyle.TINTED -> 0.65.dp
+                            IconStyle.DARK -> 0.55.dp
+                            else -> 0.45.dp
+                        },
+                        brush = borderBrush,
+                        shape = DefaultSquircleShape
+                    )
+                } else Modifier
             ),
         contentAlignment = Alignment.Center
     ) {

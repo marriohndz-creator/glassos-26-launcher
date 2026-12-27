@@ -82,8 +82,10 @@ import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.system.LocalAppWidgetHostManager
+import com.glassos.launcher.system.LocalOpticalMotion
 import com.glassos.launcher.system.LocalWallpaperEnv
 import com.glassos.launcher.system.rememberLiveMediaState
+import com.glassos.launcher.system.rememberLiveOpticalMotion
 import com.glassos.launcher.system.rememberLiveWeatherState
 import com.glassos.launcher.system.rememberSystemSnapshot
 import com.glassos.launcher.system.rememberWallpaperEnvironment
@@ -108,8 +110,10 @@ import com.glassos.launcher.ui.sheets.NoteEditorOverlay
 import com.glassos.launcher.ui.sheets.WidgetGalleryOverlay
 import com.glassos.launcher.ui.spotlight.SpotlightOverlay
 import com.glassos.launcher.ui.theme.IosMotion
+import com.glassos.launcher.ui.theme.LiquidGlassKind
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
+import com.glassos.launcher.ui.theme.rememberLiquidTouchOpticalState
 import com.glassos.launcher.viewmodel.LauncherViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -366,8 +370,11 @@ fun LauncherScreen(
         }
     }
 
+    val opticalMotion = rememberLiveOpticalMotion()
+
     CompositionLocalProvider(
         LocalWallpaperEnv provides wallpaperEnv,
+        LocalOpticalMotion provides opticalMotion,
         LocalIos26IconPackEnabled provides settings.useIos26IconPack,
         LocalIconPackPackage provides settings.iconPackPackage,
         LocalSystemSnapshot provides snapshot,
@@ -385,9 +392,10 @@ fun LauncherScreen(
                     val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
                     val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
                         .coerceIn(0f, 1f)
+                    val shiftPx = -(frac - 0.5f) * 60f
                     scaleX = 1.12f
                     scaleY = 1.12f
-                    translationX = -(frac - 0.5f) * 60f
+                    translationX = shiftPx
                 }
                 .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
 
@@ -412,6 +420,13 @@ fun LauncherScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        // Sync live horizontal parallax into AGSL shader in Draw phase (ZERO recompositions!)
+                        val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+                        val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
+                            .coerceIn(0f, 1f)
+                        opticalMotion.wallpaperShiftPx.floatValue = -(frac - 0.5f) * 60f
+                        opticalMotion.wallpaperScale.floatValue = 1.12f
+
                         val combinedScale = overlayHomeScale * springboardReturnScale.value
                         scaleX = combinedScale
                         scaleY = combinedScale
@@ -533,17 +548,26 @@ fun LauncherScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val widgetBtnTouch = rememberLiquidTouchOpticalState()
+                            val styleBtnTouch = rememberLiquidTouchOpticalState()
+                            val doneBtnTouch = rememberLiquidTouchOpticalState()
+
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LiquidGlassSurface(
                                     modifier = Modifier
                                         .liquidPress(
                                             shape = CircleShape,
                                             haptic = state.layout.settings.enableHaptics,
+                                            opticalTouch = widgetBtnTouch,
                                             onClick = { viewModel.setWidgetGalleryOpen(true) }
                                         )
                                         .height(34.dp),
                                     shape = CircleShape,
-                                    intensity = 0.72f
+                                    intensity = 0.68f,
+                                    elevation = 8.dp,
+                                    kind = LiquidGlassKind.LENS,
+                                    causticGlow = true,
+                                    touchState = widgetBtnTouch
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -570,11 +594,16 @@ fun LauncherScreen(
                                         .liquidPress(
                                             shape = CircleShape,
                                             haptic = state.layout.settings.enableHaptics,
+                                            opticalTouch = styleBtnTouch,
                                             onClick = { viewModel.setSettingsOpen(true) }
                                         )
                                         .height(34.dp),
                                     shape = CircleShape,
-                                    intensity = 0.72f
+                                    intensity = 0.68f,
+                                    elevation = 8.dp,
+                                    kind = LiquidGlassKind.LENS,
+                                    causticGlow = true,
+                                    touchState = styleBtnTouch
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -602,11 +631,16 @@ fun LauncherScreen(
                                     .liquidPress(
                                         shape = CircleShape,
                                         haptic = state.layout.settings.enableHaptics,
+                                        opticalTouch = doneBtnTouch,
                                         onClick = { viewModel.setJiggleMode(false) }
                                     )
                                     .height(34.dp),
                                 shape = CircleShape,
-                                intensity = 0.78f
+                                intensity = 0.72f,
+                                elevation = 8.dp,
+                                kind = LiquidGlassKind.LENS,
+                                causticGlow = true,
+                                touchState = doneBtnTouch
                             ) {
                                 Box(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),

@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.glassos.launcher.system.LocalOpticalMotion
 import com.glassos.launcher.system.LocalWallpaperEnv
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -60,6 +63,30 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sqrt
+
+/**
+ * Optical material archetype:
+ * - [SURFACE]: Dock, Folders, Widgets, Sheets — inward Snell bevel refraction + velvety Bokeh center.
+ * - [LENS]: Search Pill, Crystal 26 Icons, Draggable Lenses — convex magnifying droplet (1.16x zoom)
+ *   with rim curl, grazing Fresnel, and vivid prismatic RGB dispersion.
+ */
+enum class LiquidGlassKind {
+    SURFACE,
+    LENS
+}
+
+/**
+ * Zero-recomposition Draw-phase holder linking a finger press directly into the AGSL refraction shader
+ * so pressing glass physically dents its optical normal & bends light around the fingertip.
+ */
+@Stable
+class LiquidTouchOpticalState {
+    val touchPos = mutableStateOf(Offset.Unspecified)
+    val touchDepth = mutableFloatStateOf(0f)
+}
+
+@Composable
+fun rememberLiquidTouchOpticalState(): LiquidTouchOpticalState = remember { LiquidTouchOpticalState() }
 
 /**
  * Tuned spring curves matching authentic iOS 26 Liquid Glass physics (calibrated for 120Hz Pixel):
@@ -187,12 +214,14 @@ val DefaultSquircleShape = IosSquircleShape(0.225f)
 val FolderSquircleShape = IosSquircleShape(0.245f)
 
 /**
- * Authentic iOS 26 GPU Optical Refraction Shader (Android 13+ AGSL):
- * - Ray-traces Snell's law (IOR = 1.5) through a convex squircle bevel h(t) = (1 - (1 - t)^4)^(1/4).
- * - Physically bends the live wallpaper pixels (uRefract) inward along the curved rim.
- * - Splits R / G / B channels along the bevel for genuine optical chromatic aberration.
- * - Blends refracted rim with frosted interior (uFrosted), contrast evening (0.8),
- *   and renders a calibrated 45-degree dual-corner specular hairline (direct + internal bounce).
+ * Authentic WWDC-Grade iOS 26 GPU Optical Physics Shader v3 (Android 13+ AGSL):
+ * 1. Sub-pixel Live Parallax Mapping (`uParallaxX`, `uWallScale`) -> wallpaper flows through glass at 120Hz!
+ * 2. Snell's-law convex squircle bevel (IOR = 1.5) + Convex Magnifying Lens mode (`uIsLens`).
+ * 3. Schlick Fresnel grazing reflectance + Total Internal Reflection (TIR opposite-edge bounce).
+ * 4. 5-Tap Optical Bokeh diffusion on `uFrosted` for silky Metal-grade gradients on QHD+ Pixel displays.
+ * 5. Per-element Local Luminance Adaptation -> each widget/dock self-balances over bright sky vs dark areas!
+ * 6. Dynamic Pixel-Tilt Specular & Prismatic Rim (`uLightDir`, `uTilt`) -> glints glide as you tilt the phone!
+ * 7. Interactive Finger Touch-Dent Refraction (`uTouchPos`, `uTouchDepth`) -> pressing dents the liquid lens!
  */
 private const val LIQUID_GLASS_REFRACT_AGSL = """
 uniform shader uRefract;
@@ -207,9 +236,15 @@ uniform float uBezel;
 uniform float uThickness;
 uniform float uDispersion;
 uniform float uSmoked;
-uniform float uIsLightBg;
+uniform float uIsLens;
 uniform float uIntensity;
 uniform half4 uTint;
+uniform float uParallaxX;
+uniform float uWallScale;
+uniform float2 uLightDir;
+uniform float2 uTilt;
+uniform float2 uTouchPos;
+uniform float uTouchDepth;
 
 float hash12(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -217,18 +252,22 @@ float hash12(float2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float2 screenToWall(float2 screenPos) {
+    float2 halfScr = uScreen * 0.5;
+    return (screenPos - halfScr - float2(uParallaxX, 0.0)) / max(uWallScale, 1.0) + halfScr;
+}
+
 half4 main(float2 fragCoord) {
     float2 halfSize = uSize * 0.5;
     float2 p = fragCoord - halfSize;
     float r = clamp(uRadius, 1.0, min(halfSize.x, halfSize.y));
 
-    // Signed distance to rounded rect (d > 0 inside, measured inward from edge)
+    // Exact signed distance to rounded rect (d > 0 inside) + outward unit normal n
     float2 q = abs(p) - (halfSize - float2(r));
     float2 o = max(q, float2(0.0));
     float oLen = length(o);
     float d = r - (oLen + min(max(q.x, q.y), 0.0));
 
-    // Outward unit normal n
     float sx = p.x < 0.0 ? -1.0 : 1.0;
     float sy = p.y < 0.0 ? -1.0 : 1.0;
     float2 n;
@@ -240,11 +279,12 @@ half4 main(float2 fragCoord) {
         n = float2(0.0, sy);
     }
 
-    // Snell's-law refraction through convex squircle bevel: h(t) = (1 - (1 - t)^4)^(1/4)
+    // Snell's-law refraction through convex squircle bevel: h(t) = (1 - (1 - t)^4)^(1/4), IOR = 1.5
     float shiftPx = 0.0;
     float rimFactor = 0.0;
+    float fresnel = 0.04;
     if (d >= 0.0 && d < uBezel) {
-        float t = clamp(d / max(uBezel, 1.0), 0.005, 0.998);
+        float t = clamp(d / max(uBezel, 1.0), 0.006, 0.998);
         float inv = 1.0 - t;
         float inv3 = inv * inv * inv;
         float base = max(1.0 - inv3 * inv, 0.0002);
@@ -254,17 +294,38 @@ half4 main(float2 fragCoord) {
         float refracted = asin(clamp(sin(incident) / 1.5, -0.985, 0.985));
         shiftPx = tan(incident - refracted) * uThickness * (0.35 + 0.65 * height);
         rimFactor = 1.0 - t;
+        // Schlick Fresnel grazing reflection
+        float cosTheta = clamp(cos(incident), 0.06, 1.0);
+        fresnel = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
     }
 
+    // Lens mode adds convex interior magnification (1.16x) + rim stretch/curl
+    float2 lensMagOffset = uIsLens > 0.5 ? (-p * 0.14) : float2(0.0);
+    float2 bevelOffset = -n * shiftPx * mix(1.0, 1.32, uIsLens);
+
+    // Interactive Finger Touch-Dent Optical Warp (pressing physically bends surface normal!)
+    float2 dentOffset = float2(0.0);
+    float touchBloom = 0.0;
+    if (uTouchDepth > 0.005) {
+        float2 td = fragCoord - uTouchPos;
+        float dist = length(td);
+        float sigma = max(min(uSize.x, uSize.y) * 0.44, 34.0);
+        float gauss = exp(-(dist * dist) / (2.0 * sigma * sigma));
+        dentOffset = (td / max(dist, 1.0)) * (dist / sigma) * gauss * uTouchDepth * 22.0;
+        touchBloom = gauss * uTouchDepth;
+    }
+
+    float2 totalOffset = bevelOffset + lensMagOffset + dentOffset;
     float2 screenPos = uRect.xy + fragCoord;
     float2 toRefract = uRefractDim / max(uScreen, float2(1.0));
     float2 toFrosted = uFrostedDim / max(uScreen, float2(1.0));
 
-    // Sample R, G, B at slightly different refracted offsets along the bevel (real optical dispersion!)
-    float chrom = uDispersion * 0.16;
-    float2 posR = clamp((screenPos - n * (shiftPx * (1.0 + chrom))) * toRefract, float2(0.5), uRefractDim - float2(0.5));
-    float2 posG = clamp((screenPos - n * shiftPx) * toRefract, float2(0.5), uRefractDim - float2(0.5));
-    float2 posB = clamp((screenPos - n * (shiftPx * (1.0 - chrom))) * toRefract, float2(0.5), uRefractDim - float2(0.5));
+    // Real optical chromatic dispersion (R/G/B bent at slightly different IOR + subtle tilt prism shift)
+    float chrom = uDispersion * mix(0.18, 0.30, uIsLens);
+    float2 tiltChrom = uTilt * (rimFactor * 2.2 * uDispersion);
+    float2 posR = clamp(screenToWall(screenPos + totalOffset * (1.0 + chrom) + tiltChrom) * toRefract, float2(0.5), uRefractDim - float2(0.5));
+    float2 posG = clamp(screenToWall(screenPos + totalOffset) * toRefract, float2(0.5), uRefractDim - float2(0.5));
+    float2 posB = clamp(screenToWall(screenPos + totalOffset * (1.0 - chrom) - tiltChrom) * toRefract, float2(0.5), uRefractDim - float2(0.5));
 
     half3 refCol = half3(
         uRefract.eval(posR).r,
@@ -272,50 +333,76 @@ half4 main(float2 fragCoord) {
         uRefract.eval(posB).b
     );
 
-    float2 frostPos = clamp((screenPos - n * (shiftPx * 0.35)) * toFrosted, float2(0.5), uFrostedDim - float2(0.5));
-    half3 frostCol = uFrosted.eval(frostPos).rgb;
+    // Total Internal Reflection (TIR): bounce opposite-side light inside the grazing bevel
+    if (fresnel > 0.10) {
+        float2 tirPos = clamp(screenToWall(screenPos + n * (shiftPx * 0.70)) * toRefract, float2(0.5), uRefractDim - float2(0.5));
+        half3 tirCol = uRefract.eval(tirPos).rgb;
+        refCol = mix(refCol, clamp(tirCol * half(1.16), half3(0.0), half3(1.0)), half(clamp(fresnel * 0.24, 0.0, 0.26)));
+    }
 
-    // Clear crystal keeps crisp Snell bending at the rim & airy vibrancy in center;
-    // smoked sheets lean more into deep frosted diffusion for crisp text legibility.
-    float frostWeight = mix(
-        mix(0.32, 0.64, uIntensity) * (1.0 - rimFactor * 0.72),
-        mix(0.72, 0.90, uIntensity) * (1.0 - rimFactor * 0.40),
-        uSmoked
+    // 5-Tap Optical Bokeh around frosted backdrop (eliminates box-blur banding on QHD+ Pixel!)
+    float2 frostPos = clamp(screenToWall(screenPos + totalOffset * 0.32) * toFrosted, float2(0.5), uFrostedDim - float2(0.5));
+    float2 bk = float2(1.9, 1.9);
+    half3 frostCol = (
+        uFrosted.eval(frostPos).rgb * half(0.36) +
+        uFrosted.eval(clamp(frostPos + float2(bk.x, bk.y), float2(0.5), uFrostedDim - float2(0.5))).rgb * half(0.16) +
+        uFrosted.eval(clamp(frostPos + float2(-bk.x, bk.y), float2(0.5), uFrostedDim - float2(0.5))).rgb * half(0.16) +
+        uFrosted.eval(clamp(frostPos + float2(bk.x, -bk.y), float2(0.5), uFrostedDim - float2(0.5))).rgb * half(0.16) +
+        uFrosted.eval(clamp(frostPos + float2(-bk.x, -bk.y), float2(0.5), uFrostedDim - float2(0.5))).rgb * half(0.16)
     );
-    half3 bg = mix(refCol, frostCol, half(clamp(frostWeight, 0.0, 1.0)));
 
-    // Optical contrast evening (--lg-even: 0.80) so bright highlights soften and blacks lift gracefully
+    // Clear lenses keep high refraction sharpness; surfaces balance Snell rim + silky Bokeh interior
+    float baseFrost = uIsLens > 0.5
+        ? mix(0.10, 0.28, uIntensity) * (1.0 - rimFactor * 0.85)
+        : mix(0.30, 0.62, uIntensity) * (1.0 - rimFactor * 0.74);
+    float sheetFrost = mix(0.70, 0.88, uIntensity) * (1.0 - rimFactor * 0.42);
+    half3 bg = mix(refCol, frostCol, half(clamp(mix(baseFrost, sheetFrost, uSmoked), 0.0, 1.0)));
+
+    // Per-element Local Luminance Adaptation (self-balances bright sky vs dark shadows per widget/dock!)
+    float localLum = dot(float3(frostCol), float3(0.299, 0.587, 0.114));
+    float brightLocal = smoothstep(0.50, 0.86, localLum);
+
+    // Optical contrast evening (--lg-even) + local luminance lift/temper
     bg = mix(half3(0.5), bg, half(0.84));
-    // Brightness calibration (luminous lift on clear crystal, controlled depth on smoked sheets)
-    bg = bg * half(mix(1.08, 0.72, uSmoked));
+    float crystalBright = mix(1.10, 0.96, brightLocal);
+    bg = bg * half(mix(crystalBright, 0.72, uSmoked));
 
-    // Glass body wash + subtle user tint
-    half3 clearWash = mix(half3(0.95, 0.97, 1.0), uTint.rgb, half(0.14));
+    // Luminous crystal wash vs refined smoked sheet
+    half3 clearWash = mix(half3(0.96, 0.98, 1.0), uTint.rgb, half(0.14));
     half3 smokedWash = mix(half3(0.10, 0.12, 0.17), uTint.rgb, half(0.08));
-    float clearFillAmt = mix(0.14, 0.30, uIntensity) * mix(1.0, 1.32, uIsLightBg);
+    float clearFillAmt = mix(0.12, 0.26, uIntensity) * mix(1.0, 0.68, uIsLens) * mix(1.0, 1.24, brightLocal);
     float smokedFillAmt = mix(0.46, 0.64, uIntensity);
     half3 body = mix(bg, mix(clearWash, smokedWash, half(uSmoked)), half(mix(clearFillAmt, smokedFillAmt, uSmoked)));
 
-    // Calibrated 45-degree dual-corner specular hairline (upper-left direct + lower-right internal reflection)
-    float facing = -(n.x + n.y) * 0.70710678;
-    float rimLight = 0.22 + 0.78 * pow(abs(facing), 2.2) * (facing > 0.0 ? 1.0 : 0.64);
+    // Tilt-reactive dual-corner specular hairline + Fresnel grazing brilliance
+    float facing = dot(-n, uLightDir);
+    float rimLight = 0.20 + 0.80 * pow(abs(facing), 2.15) * (facing > 0.0 ? 1.0 : 0.66);
     float hair = max(1.35, min(uSize.x, uSize.y) * 0.011);
     float rimLine = exp(-pow((d - hair) / hair, 2.0));
-    float innerSheen = exp(-pow(d / max(uBezel * 0.55, 1.0), 2.0)) * 0.18;
-    float rimOpacity = mix(0.92, 0.56, uSmoked);
-    float spec = clamp((rimLine * 0.88 + innerSheen) * rimLight * rimOpacity, 0.0, 1.0);
+    float innerSheen = exp(-pow(d / max(uBezel * 0.52, 1.0), 2.0)) * (0.16 + fresnel * 0.24);
+    float rimOpacity = mix(mix(0.92, 1.0, uIsLens), 0.56, uSmoked);
+    float spec = clamp((rimLine * 0.90 + innerSheen) * rimLight * rimOpacity, 0.0, 1.0);
 
-    // Subtle micro-grain for physical optical glass tactility
-    float grain = (hash12(floor(fragCoord)) - 0.5) * 0.016;
-    half3 finalRgb = clamp(body + half3(spec * 0.72 + grain), half3(0.0), half3(1.0));
+    // Subtle iridescent prismatic tint along the grazing Fresnel highlight
+    half3 prismGlint = half3(
+        0.92 + 0.08 * sin(facing * 3.1 + uTilt.x * 2.5),
+        0.97 + 0.03 * cos(facing * 2.4),
+        1.00
+    );
+
+    float grain = (hash12(floor(fragCoord)) - 0.5) * 0.015;
+    half3 finalRgb = clamp(
+        body + prismGlint * half(spec * 0.76) + half3(touchBloom * 0.26 + grain),
+        half3(0.0),
+        half3(1.0)
+    );
     return half4(finalRgb, 1.0);
 }
 """
 
 /**
- * Fallback AGSL Optical Shader when running over a restricted Android system wallpaper
- * (still computes true Snell convex squircle bevel + RGB dispersion + 45-degree dual-corner specular rim
- * over a live 3-color wallpaper ambient wave field).
+ * Fallback AGSL Optical Physics Shader when running over a restricted Android system wallpaper
+ * (still runs full Snell bevel + Fresnel + tilt-reactive specular rim + touch-dent warp over live 3-color field).
  */
 private const val LIQUID_GLASS_AMBIENT_AGSL = """
 uniform float2 uSize;
@@ -328,6 +415,12 @@ uniform half4 uTertiary;
 uniform half4 uTint;
 uniform float uIntensity;
 uniform float uSmoked;
+uniform float uIsLens;
+uniform float uParallaxX;
+uniform float2 uLightDir;
+uniform float2 uTilt;
+uniform float2 uTouchPos;
+uniform float uTouchDepth;
 
 float hash12(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031);
@@ -336,8 +429,9 @@ float hash12(float2 p) {
 }
 
 half3 ambientField(float2 uv) {
-    float w1 = 0.5 + 0.5 * sin(uv.x * 3.14159 - 0.4 + uv.y * 1.35);
-    float w2 = 0.5 + 0.5 * cos(uv.y * 2.6 - uv.x * 1.1);
+    float shift = uParallaxX * 0.003;
+    float w1 = 0.5 + 0.5 * sin((uv.x + shift) * 3.14159 - 0.4 + uv.y * 1.35);
+    float w2 = 0.5 + 0.5 * cos(uv.y * 2.6 - (uv.x + shift) * 1.1);
     half3 c = mix(uPrimary.rgb, uSecondary.rgb, half(w1));
     return mix(c, uTertiary.rgb, half(w2 * 0.35));
 }
@@ -364,8 +458,9 @@ half4 main(float2 fragCoord) {
     }
 
     float shiftPx = 0.0;
+    float fresnel = 0.04;
     if (d >= 0.0 && d < uBezel) {
-        float t = clamp(d / max(uBezel, 1.0), 0.005, 0.998);
+        float t = clamp(d / max(uBezel, 1.0), 0.006, 0.998);
         float inv = 1.0 - t;
         float inv3 = inv * inv * inv;
         float base = max(1.0 - inv3 * inv, 0.0002);
@@ -374,33 +469,46 @@ half4 main(float2 fragCoord) {
         float incident = atan(slope);
         float refracted = asin(clamp(sin(incident) / 1.5, -0.985, 0.985));
         shiftPx = tan(incident - refracted) * uThickness * (0.35 + 0.65 * height);
+        float cosTheta = clamp(cos(incident), 0.06, 1.0);
+        fresnel = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
+    }
+
+    float2 dentOffset = float2(0.0);
+    float touchBloom = 0.0;
+    if (uTouchDepth > 0.005) {
+        float2 td = fragCoord - uTouchPos;
+        float dist = length(td);
+        float sigma = max(min(uSize.x, uSize.y) * 0.44, 34.0);
+        float gauss = exp(-(dist * dist) / (2.0 * sigma * sigma));
+        dentOffset = (td / max(dist, 1.0)) * (dist / sigma) * gauss * uTouchDepth * 20.0;
+        touchBloom = gauss * uTouchDepth;
     }
 
     float2 invSize = 1.0 / max(uSize, float2(1.0));
-    float2 uvG = (fragCoord - n * shiftPx) * invSize;
-    float2 uvR = (fragCoord - n * (shiftPx * 1.18)) * invSize;
-    float2 uvB = (fragCoord - n * (shiftPx * 0.82)) * invSize;
+    float2 totalOff = -n * shiftPx + dentOffset;
+    float2 uvG = (fragCoord + totalOff) * invSize;
+    float2 uvR = (fragCoord + totalOff * 1.22) * invSize;
+    float2 uvB = (fragCoord + totalOff * 0.78) * invSize;
     half3 envCol = half3(ambientField(uvR).r, ambientField(uvG).g, ambientField(uvB).b);
 
-    half3 crystalBase = mix(half3(0.95, 0.97, 1.0), envCol, half(0.28));
+    half3 crystalBase = mix(half3(0.95, 0.97, 1.0), envCol, half(0.30));
     half3 smokedBase = mix(half3(0.11, 0.13, 0.18), envCol, half(0.26));
     half3 baseCol = mix(crystalBase, smokedBase, half(uSmoked));
     baseCol = mix(baseCol, uTint.rgb, half(0.09 * uIntensity));
 
-    // Exact 45-degree dual-corner specular hairline
-    float facing = -(n.x + n.y) * 0.70710678;
-    float rimLight = 0.22 + 0.78 * pow(abs(facing), 2.2) * (facing > 0.0 ? 1.0 : 0.64);
+    float facing = dot(-n, uLightDir);
+    float rimLight = 0.20 + 0.80 * pow(abs(facing), 2.15) * (facing > 0.0 ? 1.0 : 0.66);
     float hair = max(1.35, min(uSize.x, uSize.y) * 0.011);
     float rimLine = exp(-pow((d - hair) / hair, 2.0));
-    float innerSheen = exp(-pow(d / max(uBezel * 0.55, 1.0), 2.0)) * 0.18;
-    float spec = clamp((rimLine * 0.86 + innerSheen) * rimLight * mix(0.95, 0.55, uSmoked), 0.0, 1.0);
+    float innerSheen = exp(-pow(d / max(uBezel * 0.52, 1.0), 2.0)) * (0.16 + fresnel * 0.24);
+    float spec = clamp((rimLine * 0.88 + innerSheen) * rimLight * mix(0.96, 0.55, uSmoked), 0.0, 1.0);
 
-    float grain = (hash12(floor(fragCoord)) - 0.5) * 0.020;
-    half3 finalRgb = clamp(baseCol + half3(spec * 0.68 + grain), half3(0.0), half3(1.0));
+    float grain = (hash12(floor(fragCoord)) - 0.5) * 0.018;
+    half3 finalRgb = clamp(baseCol + half3(spec * 0.72 + touchBloom * 0.26 + grain), half3(0.0), half3(1.0));
 
-    float clearAlpha = mix(0.22, 0.40, uIntensity);
+    float clearAlpha = mix(0.20, 0.38, uIntensity) * mix(1.0, 0.82, uIsLens);
     float sheetAlpha = mix(0.66, 0.82, uIntensity);
-    float alpha = clamp(mix(clearAlpha, sheetAlpha, uSmoked) + spec * 0.24, 0.20, 0.88);
+    float alpha = clamp(mix(clearAlpha, sheetAlpha, uSmoked) + spec * 0.26 + touchBloom * 0.12, 0.18, 0.88);
     return half4(finalRgb * alpha, alpha);
 }
 """
@@ -415,11 +523,11 @@ private fun resolveCornerRadiusPx(shape: Shape, size: Size, density: Density): F
 }
 
 /**
- * Authentic 2026 Liquid Glass surface powered by real-time Snell's-law AGSL refraction:
- * - Bends the live wallpaper pixels through a convex squircle bevel (IOR 1.5) with real RGB chromatic split.
- * - Renders calibrated 45-degree dual-corner specular rim + dual microscopic 0.5dp contour + soft contact shadow.
- * - Uses airy luminous crystal for Dock, Folders, Widgets, Search Pill & controls (`darkBackdrop = false`)
- *   and refined smoked obsidian glass for text-heavy menus & sheets (`darkBackdrop = true`).
+ * WWDC-Grade 2026 Liquid Glass surface powered by real-time Snell + Fresnel + TIR + Bokeh AGSL optics:
+ * - Reads live parallax (`LocalOpticalMotion.wallpaperShiftPx`), Pixel tilt specular vector (`lightDir`),
+ *   and optional fingertip optical dent (`touchState`) strictly in the Draw phase (ZERO recompositions!).
+ * - Supports both [LiquidGlassKind.SURFACE] and magnifying [LiquidGlassKind.LENS].
+ * - Optional [causticGlow] projects a subtle wallpaper-tinted luminous caustic aura beneath floating glass.
  */
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(28.dp),
@@ -427,9 +535,13 @@ fun Modifier.liquidGlass(
     tint: Color = Color.White,
     darkBackdrop: Boolean = false,
     elevation: Dp = 0.dp,
-    bezelScale: Float = 1f
+    bezelScale: Float = 1f,
+    kind: LiquidGlassKind = LiquidGlassKind.SURFACE,
+    causticGlow: Boolean = false,
+    touchState: LiquidTouchOpticalState? = null
 ): Modifier = composed {
     val env = LocalWallpaperEnv.current
+    val optical = LocalOpticalMotion.current
     val density = LocalDensity.current
     val config = LocalConfiguration.current
     val screenW = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
@@ -438,6 +550,7 @@ fun Modifier.liquidGlass(
 
     val clamped = intensity.coerceIn(0.15f, 1.0f)
     val pack = env.shaderPack
+    val isLens = kind == LiquidGlassKind.LENS
 
     val refractAgsl = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -453,10 +566,22 @@ fun Modifier.liquidGlass(
     val outerContourColor = if (darkBackdrop) {
         Color.Black.copy(alpha = 0.22f)
     } else {
-        Color(0xFF141E32).copy(alpha = 0.10f)
+        Color(0xFF141E32).copy(alpha = 0.09f)
     }
-    val innerEdgeTop = if (darkBackdrop) 0.34f else 0.72f
-    val innerEdgeBot = if (darkBackdrop) 0.16f else 0.42f
+    val innerEdgeTop = if (darkBackdrop) 0.34f else if (isLens) 0.84f else 0.72f
+    val innerEdgeBot = if (darkBackdrop) 0.16f else if (isLens) 0.52f else 0.42f
+
+    // Colored caustic under-shadow: light passing through glass casts a subtle wallpaper-tinted glow!
+    val causticAmbient = if (causticGlow && !darkBackdrop) {
+        env.primary.copy(alpha = 0.26f)
+    } else {
+        Color.Black.copy(alpha = if (darkBackdrop) 0.22f else 0.12f)
+    }
+    val causticSpot = if (causticGlow && !darkBackdrop) {
+        env.secondary.copy(alpha = 0.32f)
+    } else {
+        Color.Black.copy(alpha = if (darkBackdrop) 0.28f else 0.16f)
+    }
 
     this
         .onGloballyPositioned { coords ->
@@ -478,8 +603,8 @@ fun Modifier.liquidGlass(
                 Modifier.shadow(
                     elevation = elevation,
                     shape = shape,
-                    ambientColor = Color.Black.copy(alpha = if (darkBackdrop) 0.22f else 0.12f),
-                    spotColor = Color.Black.copy(alpha = if (darkBackdrop) 0.28f else 0.16f)
+                    ambientColor = causticAmbient,
+                    spotColor = causticSpot
                 )
             } else Modifier
         )
@@ -490,44 +615,50 @@ fun Modifier.liquidGlass(
             val h = size.height.coerceAtLeast(1f)
             val cornerPx = resolveCornerRadiusPx(shape, size, density)
             val minDim = minOf(w, h)
-            val bezelPx = (minDim * 0.22f * bezelScale).coerceIn(10f * density.density, 34f * density.density)
-            val thicknessPx = (bezelPx * (0.42f + clamped * 0.45f)).coerceIn(8f, 38f)
+            val bezelPx = (minDim * (if (isLens) 0.28f else 0.22f) * bezelScale)
+                .coerceIn(10f * density.density, 38f * density.density)
+            val thicknessPx = (bezelPx * (0.44f + clamped * 0.48f)).coerceIn(8f, 42f)
             val b = rootBounds
 
-            val shaderBrush: ShaderBrush? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (pack != null && b != null && refractAgsl != null) {
-                    refractAgsl.setInputShader("uRefract", pack.refractShader)
-                    refractAgsl.setInputShader("uFrosted", pack.frostedShader)
-                    refractAgsl.setFloatUniform("uSize", w, h)
-                    refractAgsl.setFloatUniform("uRect", b.left, b.top, b.right, b.bottom)
-                    refractAgsl.setFloatUniform("uScreen", screenW, screenH)
-                    refractAgsl.setFloatUniform("uRefractDim", pack.refractWidth, pack.refractHeight)
-                    refractAgsl.setFloatUniform("uFrostedDim", pack.frostedWidth, pack.frostedHeight)
-                    refractAgsl.setFloatUniform("uRadius", cornerPx)
-                    refractAgsl.setFloatUniform("uBezel", bezelPx)
-                    refractAgsl.setFloatUniform("uThickness", thicknessPx)
-                    refractAgsl.setFloatUniform("uDispersion", if (darkBackdrop) 0.35f else 0.92f)
-                    refractAgsl.setFloatUniform("uSmoked", if (darkBackdrop) 1f else 0f)
-                    refractAgsl.setFloatUniform("uIsLightBg", if (env.isLightWallpaper) 1f else 0f)
-                    refractAgsl.setFloatUniform("uIntensity", clamped)
-                    refractAgsl.setFloatUniform("uTint", tint.red, tint.green, tint.blue, 1f)
-                    ShaderBrush(refractAgsl)
-                } else if (ambientAgsl != null) {
-                    ambientAgsl.setFloatUniform("uSize", w, h)
-                    ambientAgsl.setFloatUniform("uRadius", cornerPx)
-                    ambientAgsl.setFloatUniform("uBezel", bezelPx)
-                    ambientAgsl.setFloatUniform("uThickness", thicknessPx)
-                    ambientAgsl.setFloatUniform("uPrimary", env.primary.red, env.primary.green, env.primary.blue, 1f)
-                    ambientAgsl.setFloatUniform("uSecondary", env.secondary.red, env.secondary.green, env.secondary.blue, 1f)
-                    ambientAgsl.setFloatUniform("uTertiary", env.tertiary.red, env.tertiary.green, env.tertiary.blue, 1f)
-                    ambientAgsl.setFloatUniform("uTint", tint.red, tint.green, tint.blue, 1f)
-                    ambientAgsl.setFloatUniform("uIntensity", clamped)
-                    ambientAgsl.setFloatUniform("uSmoked", if (darkBackdrop) 1f else 0f)
-                    ShaderBrush(ambientAgsl)
-                } else null
+            val refractBrush = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                pack != null && b != null && refractAgsl != null
+            ) {
+                refractAgsl.setInputShader("uRefract", pack.refractShader)
+                refractAgsl.setInputShader("uFrosted", pack.frostedShader)
+                refractAgsl.setFloatUniform("uSize", w, h)
+                refractAgsl.setFloatUniform("uRect", b.left, b.top, b.right, b.bottom)
+                refractAgsl.setFloatUniform("uScreen", screenW, screenH)
+                refractAgsl.setFloatUniform("uRefractDim", pack.refractWidth, pack.refractHeight)
+                refractAgsl.setFloatUniform("uFrostedDim", pack.frostedWidth, pack.frostedHeight)
+                refractAgsl.setFloatUniform("uRadius", cornerPx)
+                refractAgsl.setFloatUniform("uBezel", bezelPx)
+                refractAgsl.setFloatUniform("uThickness", thicknessPx)
+                refractAgsl.setFloatUniform("uDispersion", if (darkBackdrop) 0.35f else if (isLens) 1.25f else 0.96f)
+                refractAgsl.setFloatUniform("uSmoked", if (darkBackdrop) 1f else 0f)
+                refractAgsl.setFloatUniform("uIsLens", if (isLens) 1f else 0f)
+                refractAgsl.setFloatUniform("uIntensity", clamped)
+                refractAgsl.setFloatUniform("uTint", tint.red, tint.green, tint.blue, 1f)
+                ShaderBrush(refractAgsl)
             } else null
 
-            val fallbackBrush = if (shaderBrush == null) {
+            val ambientBrush = if (refractBrush == null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ambientAgsl != null
+            ) {
+                ambientAgsl.setFloatUniform("uSize", w, h)
+                ambientAgsl.setFloatUniform("uRadius", cornerPx)
+                ambientAgsl.setFloatUniform("uBezel", bezelPx)
+                ambientAgsl.setFloatUniform("uThickness", thicknessPx)
+                ambientAgsl.setFloatUniform("uPrimary", env.primary.red, env.primary.green, env.primary.blue, 1f)
+                ambientAgsl.setFloatUniform("uSecondary", env.secondary.red, env.secondary.green, env.secondary.blue, 1f)
+                ambientAgsl.setFloatUniform("uTertiary", env.tertiary.red, env.tertiary.green, env.tertiary.blue, 1f)
+                ambientAgsl.setFloatUniform("uTint", tint.red, tint.green, tint.blue, 1f)
+                ambientAgsl.setFloatUniform("uIntensity", clamped)
+                ambientAgsl.setFloatUniform("uSmoked", if (darkBackdrop) 1f else 0f)
+                ambientAgsl.setFloatUniform("uIsLens", if (isLens) 1f else 0f)
+                ShaderBrush(ambientAgsl)
+            } else null
+
+            val fallbackBrush = if (refractBrush == null && ambientBrush == null) {
                 if (darkBackdrop) {
                     Brush.verticalGradient(
                         0.0f to Color(0xCC222836),
@@ -542,10 +673,35 @@ fun Modifier.liquidGlass(
                 }
             } else null
 
-            val drawFallbackImage = shaderBrush == null || pack == null || b == null
-
             onDrawBehind {
-                if (drawFallbackImage) {
+                // Draw-phase reads ONLY (ZERO recompositions while swiping pages, tilting Pixel, or pressing!)
+                val parallaxX = optical.wallpaperShiftPx.floatValue
+                val wallScale = optical.wallpaperScale.floatValue
+                val lx = optical.lightDirX.floatValue
+                val ly = optical.lightDirY.floatValue
+                val tx = optical.tiltX.floatValue
+                val ty = optical.tiltY.floatValue
+                val touchDepth = touchState?.touchDepth?.floatValue ?: 0f
+                val touchPt = touchState?.touchPos?.value
+                val touchX = if (touchPt != null && touchPt != Offset.Unspecified) touchPt.x else w * 0.5f
+                val touchY = if (touchPt != null && touchPt != Offset.Unspecified) touchPt.y else h * 0.5f
+
+                if (refractBrush != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && refractAgsl != null) {
+                    refractAgsl.setFloatUniform("uParallaxX", parallaxX)
+                    refractAgsl.setFloatUniform("uWallScale", wallScale)
+                    refractAgsl.setFloatUniform("uLightDir", lx, ly)
+                    refractAgsl.setFloatUniform("uTilt", tx, ty)
+                    refractAgsl.setFloatUniform("uTouchPos", touchX, touchY)
+                    refractAgsl.setFloatUniform("uTouchDepth", touchDepth)
+                    drawRect(brush = refractBrush)
+                } else if (ambientBrush != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ambientAgsl != null) {
+                    ambientAgsl.setFloatUniform("uParallaxX", parallaxX)
+                    ambientAgsl.setFloatUniform("uLightDir", lx, ly)
+                    ambientAgsl.setFloatUniform("uTilt", tx, ty)
+                    ambientAgsl.setFloatUniform("uTouchPos", touchX, touchY)
+                    ambientAgsl.setFloatUniform("uTouchDepth", touchDepth)
+                    drawRect(brush = ambientBrush)
+                } else {
                     val backdrop = env.blurredBackdrop
                     if (backdrop != null && b != null && b.width > 1f && b.height > 1f) {
                         val bmpW = backdrop.width.toFloat()
@@ -566,21 +722,18 @@ fun Modifier.liquidGlass(
                             alpha = 0.96f
                         )
                     }
-                }
-
-                if (shaderBrush != null) {
-                    drawRect(brush = shaderBrush)
-                } else if (fallbackBrush != null) {
-                    drawRect(brush = fallbackBrush)
+                    if (fallbackBrush != null) {
+                        drawRect(brush = fallbackBrush)
+                    }
                 }
             }
         }
         // Subtle 45-degree diagonal inner optical bevel hairline
         .border(
-            width = 0.65.dp,
+            width = if (isLens) 0.8.dp else 0.65.dp,
             brush = Brush.linearGradient(
                 0.0f to Color.White.copy(alpha = innerEdgeTop),
-                0.42f to Color.White.copy(alpha = 0.08f),
+                0.42f to Color(0xFFB4E8FF).copy(alpha = if (isLens) 0.22f else 0.10f),
                 0.68f to Color.White.copy(alpha = 0.10f),
                 1.0f to Color.White.copy(alpha = innerEdgeBot)
             ),
@@ -589,9 +742,10 @@ fun Modifier.liquidGlass(
 }
 
 /**
- * Authentic iOS 26 Liquid Glass tactile jelly physics (`press.ts` port):
+ * Authentic iOS 26 Liquid Glass tactile jelly physics (`press.ts` port + GPU Touch-Dent Refraction):
  * - Swells under the finger proportionally to size (small circles ~12%, wide pills ~5.5%).
  * - Leans & stretches anisotropically toward a drag like a liquid droplet held by surface tension.
+ * - Feeds live fingertip coordinates & depth into [opticalTouch] so AGSL physically warps the glass lens!
  * - Lights up with a radial light bloom right under the finger (80ms in, 360ms out).
  * - Settles on release with the signature iOS 26 jelly wobble (`IosMotion.liquidRelease()`).
  */
@@ -603,6 +757,7 @@ fun Modifier.liquidPress(
     stretch: Float = 0.16f,
     shimmer: Boolean = true,
     haptic: Boolean = true,
+    opticalTouch: LiquidTouchOpticalState? = null,
     onClick: (() -> Unit)? = null
 ): Modifier = composed {
     if (!enabled) return@composed this
@@ -641,8 +796,8 @@ fun Modifier.liquidPress(
                 clipPath(path) {
                     drawRect(
                         brush = Brush.radialGradient(
-                            0.0f to Color.White.copy(alpha = 0.34f * g),
-                            0.65f to Color.White.copy(alpha = 0.09f * g),
+                            0.0f to Color.White.copy(alpha = 0.30f * g),
+                            0.65f to Color.White.copy(alpha = 0.08f * g),
                             1.0f to Color.Transparent,
                             center = center,
                             radius = radius.coerceAtLeast(1f)
@@ -651,7 +806,7 @@ fun Modifier.liquidPress(
                 }
             }
         }
-        .pointerInput(enabled, grow, leanPx, stretch, haptic, onClick) {
+        .pointerInput(enabled, grow, leanPx, stretch, haptic, opticalTouch, onClick) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val w = size.width.toFloat().coerceAtLeast(1f)
@@ -660,9 +815,14 @@ fun Modifier.liquidPress(
                 val base = 1f + (grow ?: naturalGrow)
 
                 touchCenter = down.position
+                opticalTouch?.touchPos?.value = down.position
                 scope.launch { sx.animateTo(base, IosMotion.liquidPress()) }
                 scope.launch { sy.animateTo(base, IosMotion.liquidPress()) }
-                scope.launch { glowAlpha.animateTo(1f, tween(80)) }
+                scope.launch {
+                    glowAlpha.animateTo(1f, tween(80)) {
+                        opticalTouch?.touchDepth?.floatValue = value
+                    }
+                }
 
                 val startPos = down.position
                 var cancelled = false
@@ -676,6 +836,7 @@ fun Modifier.liquidPress(
                         break
                     }
                     touchCenter = change.position
+                    opticalTouch?.touchPos?.value = change.position
                     val dx = change.position.x - startPos.x
                     val dy = change.position.y - startPos.y
                     val dist = hypot(dx, dy)
@@ -704,7 +865,11 @@ fun Modifier.liquidPress(
                 scope.launch { sy.animateTo(1f, IosMotion.liquidRelease()) }
                 scope.launch { tx.animateTo(0f, IosMotion.liquidRelease()) }
                 scope.launch { ty.animateTo(0f, IosMotion.liquidRelease()) }
-                scope.launch { glowAlpha.animateTo(0f, tween(360)) }
+                scope.launch {
+                    glowAlpha.animateTo(0f, tween(360)) {
+                        opticalTouch?.touchDepth?.floatValue = value
+                    }
+                }
 
                 if (!cancelled && !movedFar && onClick != null) {
                     if (haptic) {
@@ -725,6 +890,9 @@ fun LiquidGlassSurface(
     darkBackdrop: Boolean = false,
     elevation: Dp = 0.dp,
     bezelScale: Float = 1f,
+    kind: LiquidGlassKind = LiquidGlassKind.SURFACE,
+    causticGlow: Boolean = false,
+    touchState: LiquidTouchOpticalState? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
@@ -734,7 +902,10 @@ fun LiquidGlassSurface(
             tint = tint,
             darkBackdrop = darkBackdrop,
             elevation = elevation,
-            bezelScale = bezelScale
+            bezelScale = bezelScale,
+            kind = kind,
+            causticGlow = causticGlow,
+            touchState = touchState
         ),
         content = content
     )

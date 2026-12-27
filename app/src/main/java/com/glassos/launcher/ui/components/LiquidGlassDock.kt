@@ -37,11 +37,13 @@ import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
 import com.glassos.launcher.ui.theme.IosMotion
+import com.glassos.launcher.ui.theme.LiquidGlassKind
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
+import com.glassos.launcher.ui.theme.rememberLiquidTouchOpticalState
 
 /**
- * Iconic iOS 26 floating Liquid Glass Dock + smart morphing Search/Page-Dots pill above it.
+ * Iconic iOS 26 floating Liquid Glass Dock + smart morphing Search/Page-Dots optical lens pill above it.
  */
 @Composable
 fun LiquidGlassDockArea(
@@ -64,6 +66,8 @@ fun LiquidGlassDockArea(
     onRemoveFromDock: (AppInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pillTouch = rememberLiquidTouchOpticalState()
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -71,19 +75,24 @@ fun LiquidGlassDockArea(
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Smart iOS 26 Pill: shows page indicator dots during swipe, morphs to Liquid Glass "Buscar" pill at rest
+        // Smart iOS 26 Lens Pill: magnifies & refracts background, dents optically under finger!
         val showDots = isScrollingPages || !showSearchPill
         LiquidGlassSurface(
             modifier = Modifier
                 .liquidPress(
                     shape = CircleShape,
                     haptic = enableHaptics,
+                    opticalTouch = pillTouch,
                     onClick = onSearchPillClick
                 )
                 .height(27.dp),
             shape = CircleShape,
-            intensity = glassIntensity + 0.08f,
-            bezelScale = 1.15f
+            intensity = glassIntensity + 0.06f,
+            elevation = 8.dp,
+            bezelScale = 1.22f,
+            kind = LiquidGlassKind.LENS,
+            causticGlow = true,
+            touchState = pillTouch
         ) {
             AnimatedContent(
                 targetState = showDots,
@@ -142,15 +151,16 @@ fun LiquidGlassDockArea(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Floating iOS 26 Liquid Glass Dock Capsule (sleek 30dp radius, 58dp icons, Snell optical bevel)
+        // Floating iOS 26 Liquid Glass Dock Capsule (Snell + Fresnel + TIR + live parallax + caustic aura)
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
             shape = RoundedCornerShape(30.dp),
-            intensity = (glassIntensity + 0.12f).coerceAtMost(1f),
-            elevation = 14.dp,
-            bezelScale = 1.18f
+            intensity = (glassIntensity + 0.10f).coerceAtMost(1f),
+            elevation = 16.dp,
+            bezelScale = 1.24f,
+            causticGlow = true
         ) {
             Row(
                 modifier = Modifier
