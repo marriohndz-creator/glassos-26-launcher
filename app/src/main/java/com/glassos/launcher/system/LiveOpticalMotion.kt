@@ -21,7 +21,6 @@ import kotlin.math.hypot
 /**
  * Zero-recomposition Draw-phase holder for live physical optics:
  * - [lightDirX], [lightDirY]: normalized specular light vector rotated gently by Pixel tilt.
- * - [tiltX], [tiltY]: smoothed normalized roll/pitch (-1..1) driving prismatic dispersion shift.
  * - [wallpaperShiftProvider]: read-only lambda invoked inside onDrawBehind so pager parallax
  *   flows into AGSL at 120Hz with ZERO state mutations during draw and ZERO recompositions!
  */
@@ -29,8 +28,6 @@ import kotlin.math.hypot
 class LiveOpticalMotionState {
     val lightDirX = mutableFloatStateOf(-0.7071f)
     val lightDirY = mutableFloatStateOf(-0.7071f)
-    val tiltX = mutableFloatStateOf(0f)
-    val tiltY = mutableFloatStateOf(0f)
 
     @Volatile
     var wallpaperShiftProvider: () -> Float = { 0f }
@@ -61,6 +58,8 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
 
         var smoothX = 0f
         var smoothY = 0f
+        var appliedX = 0f
+        var appliedY = 0f
         var registered = false
 
         val listener = object : SensorEventListener {
@@ -72,14 +71,14 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
                 smoothX += (rawRoll - smoothX) * 0.14f
                 smoothY += (rawPitch - smoothY) * 0.14f
 
-                if (abs(smoothX - state.tiltX.floatValue) < 0.005f &&
-                    abs(smoothY - state.tiltY.floatValue) < 0.005f
-                ) {
+                // Wide enough to ignore hand tremor: each step turns the rim light by about 1-2 degrees,
+                // which is invisible, but anything smaller would redraw all glass while just holding the phone
+                if (abs(smoothX - appliedX) < 0.03f && abs(smoothY - appliedY) < 0.03f) {
                     return
                 }
 
-                state.tiltX.floatValue = smoothX
-                state.tiltY.floatValue = smoothY
+                appliedX = smoothX
+                appliedY = smoothY
 
                 val lx = -0.7071f + smoothX * 0.68f
                 val ly = -0.7071f + smoothY * 0.55f

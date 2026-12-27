@@ -201,8 +201,7 @@ fun LiquidGlassSegmented(
                         tint = accentHighlight,
                         elevation = (3f + lift * 9f).dp,
                         bezelScale = 1.15f + lift * 0.25f,
-                        kind = com.glassos.launcher.ui.theme.LiquidGlassKind.LENS,
-                        causticGlow = lift > 0.1f
+                        kind = com.glassos.launcher.ui.theme.LiquidGlassKind.LENS
                     )
                 )
         )
