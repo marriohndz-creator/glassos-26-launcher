@@ -1,11 +1,12 @@
 package com.glassos.launcher.ui
 
+import com.glassos.launcher.ui.theme.LocalFullEffects
+import com.glassos.launcher.system.HomeReturnTargets
+import androidx.compose.runtime.rememberUpdatedState
+import android.os.Build
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.Job
-import com.glassos.launcher.ui.components.rootRectOrNull
 import androidx.compose.ui.unit.Velocity
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -145,6 +146,7 @@ private fun expandSystemNotificationsPanel(context: Context) {
 fun LauncherScreen(
     viewModel: LauncherViewModel,
     homePressEvents: SharedFlow<Unit>,
+    homeReturnTargets: HomeReturnTargets,
     onRequestDefaultLauncher: () -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onRequestAddAndroidWidget: (Int) -> Unit
@@ -211,16 +213,20 @@ fun LauncherScreen(
         state = pagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
         snapPositionalThreshold = 0.22f,
+        // The 1 px threshold ends the settle on time. Without it the invisible tail of the spring kept the
+        // pager "scrolling" and swallowed taps made right after a swipe
         snapAnimationSpec = spring(
             dampingRatio = 1f,
-            stiffness = 320f
+            stiffness = 320f,
+            visibilityThreshold = 1f
         )
     )
 
     var isDraggingItem by remember { mutableStateOf(false) }
 
     // Live root-coordinate registry of all Home & Dock icons
-    val iconBoundsRegistry = remember { mutableMapOf<String, LayoutCoordinates>() }
+    val iconBoundsRegistry = remember { IconRegistry() }
+    val homeMotion = remember { HomeMotion(scope) }
 
     // Clean native app launch & organic SpringBoard return settle (ZERO fake overlay curtains, ZERO flicker!)
     val outgoingKeyState = remember { mutableStateOf<String?>(null) }
@@ -230,7 +236,6 @@ fun LauncherScreen(
     var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
     var landingTriggerId by remember { mutableIntStateOf(0) }
-    val springboardReturnScale = remember { Animatable(1f) }
 
     // Synced pop-up progress for native in-launcher overlays (Folders, Haptic Touch, Categories)
     var folderPopProgress by remember { mutableFloatStateOf(0f) }
@@ -238,33 +243,59 @@ fun LauncherScreen(
     var folderMenuPopProgress by remember { mutableFloatStateOf(0f) }
     var categoryPopProgress by remember { mutableFloatStateOf(0f) }
 
-    DisposableEffect(lifecycleOwner) {
+    val latestLayout by rememberUpdatedState(state.layout)
+
+    // An app rests in its own icon if that is on screen, otherwise in the folder that holds it
+    fun placeKeyFor(packageName: String): String? {
+        val last = lastLaunchedApp?.takeIf { it.packageName == packageName }?.key
+        val keys = listOfNotNull(last) + latestLayout.run {
+            dockAppKeys + pages.flatten().flatMap { item ->
+                when (item) {
+                    is HomeItem.AppSlot -> listOf(item.appKey)
+                    is HomeItem.FolderSlot -> item.appKeys
+                }
+            }
+        }.filter { it.substringBefore('/') == packageName }
+        keys.firstOrNull { iconBoundsRegistry.visibleRect(it) != null }?.let { return it }
+        return latestLayout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
+            .firstOrNull { folder -> folder.appKeys.any { it.substringBefore('/') == packageName } }
+            ?.let { "folder:" + it.id }
+            ?.takeIf { iconBoundsRegistry.visibleRect(it) != null }
+    }
+
+    fun landInIcon() {
+        val app = lastLaunchedApp ?: return
+        if (!awaitingReturn) return
+        awaitingReturn = false
+        landingTriggerId++
+        landingEvent.value = LandingIconEvent(app.key, landingTriggerId)
+    }
+
+    DisposableEffect(lifecycleOwner, homeReturnTargets) {
+        homeReturnTargets.resolve = { packageName ->
+            placeKeyFor(packageName)?.let { iconBoundsRegistry.restingRect(it, homeMotion.homeScale) }
+        }
+        homeReturnTargets.onArrived = { landInIcon() }
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    if (awaitingReturn) {
-                        wentBackgroundAfterLaunch = true
-                    }
+                    wentBackgroundAfterLaunch = true
                     outgoingAppKey = null
-                    scope.launch { springboardReturnScale.snapTo(1f) }
+                    homeMotion.parkBehindApp()
                 }
-                Lifecycle.Event.ON_RESUME -> {
+                Lifecycle.Event.ON_START -> {
                     outgoingAppKey = null
-                    if (wentBackgroundAfterLaunch && lastLaunchedApp != null) {
+                    if (wentBackgroundAfterLaunch) {
                         wentBackgroundAfterLaunch = false
-                        awaitingReturn = false
-                        landingTriggerId++
-                        landingEvent.value = lastLaunchedApp?.let { LandingIconEvent(it.key, landingTriggerId) }
-                        // Subtle, organic SpringBoard settle synchronized with Pixel's system close
+                        val origin = lastLaunchedApp?.takeIf { awaitingReturn }
+                            ?.let { placeKeyFor(it.packageName) }
+                            ?.let { iconBoundsRegistry.visibleRect(it) }
+                        homeMotion.settle(origin?.let { Offset(it.exactCenterX(), it.exactCenterY()) })
                         scope.launch {
-                            springboardReturnScale.snapTo(1.045f)
-                            springboardReturnScale.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.84f,
-                                    stiffness = 260f
-                                )
-                            )
+                            // The system tells us when the app reaches its icon; this covers button navigation
+                            delay(if (homeReturnTargets.isFlying) 700 else 220)
+                            landInIcon()
                         }
                     }
                 }
@@ -272,7 +303,11 @@ fun LauncherScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            homeReturnTargets.resolve = null
+            homeReturnTargets.onArrived = null
+        }
     }
 
     // Direct 1:1 vertical Spotlight pull-down (plus optional right-edge notification shade pull)
@@ -334,7 +369,7 @@ fun LauncherScreen(
     // One 0..1 depth drives scale, icon blur and wallpaper blur for every overlay, so nothing jumps
     val overlayAmount = animateFloatAsState(
         targetValue = if (hasBlurringOverlay) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 320f),
+        animationSpec = IosMotion.standard(),
         label = "overlayAmount"
     )
     val depth = {
@@ -343,16 +378,6 @@ fun LauncherScreen(
             maxOf(folderPopProgress, menuPopProgress),
             maxOf(folderMenuPopProgress, categoryPopProgress)
         ).coerceIn(0f, 1f)
-    }
-
-    val outgoingHomeScale = remember { Animatable(1f) }
-    LaunchedEffect(Unit) {
-        snapshotFlow { outgoingAppKey != null }.collectLatest { outgoing ->
-            outgoingHomeScale.animateTo(
-                if (outgoing) 0.965f else 1f,
-                spring(dampingRatio = 0.82f, stiffness = 360f)
-            )
-        }
     }
 
     // The Dock follows the finger into the App Library instead of animating on its own halfway through
@@ -409,17 +434,23 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    // Instant native launch from icon bounds using ActivityOptions.makeClipRevealAnimation
+    // The system animates the app window out of the icon; Home recedes behind it at the same time
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
-        val resolved = rect ?: iconBoundsRegistry[app.key]?.rootRectOrNull()
+        val resolved = rect ?: iconBoundsRegistry.visibleRect(app.key)
         lastLaunchedApp = app
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
         outgoingAppKey = app.key
+        homeMotion.push()
         viewModel.launchApp(app, activityContext, view, resolved)
         scope.launch {
-            delay(500)
-            if (!wentBackgroundAfterLaunch) outgoingAppKey = null
+            delay(900)
+            // The app never came to the front (disabled, cancelled...): bring Home back
+            if (!wentBackgroundAfterLaunch && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                outgoingAppKey = null
+                awaitingReturn = false
+                homeMotion.settle(null)
+            }
         }
     }
 
@@ -430,7 +461,8 @@ fun LauncherScreen(
             .coerceIn(0f, 1f)
         -(frac - 0.5f) * 60f
     }
-    opticalMotion.wallpaperScale = 1.12f
+    opticalMotion.wallpaperScaleProvider = { 1.12f - 0.04f * homeMotion.appDepth.value }
+    val canBlur = LocalFullEffects.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     CompositionLocalProvider(
         LocalWallpaperEnv provides wallpaperEnv,
@@ -441,6 +473,7 @@ fun LauncherScreen(
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
         LocalOutgoingIconKey provides outgoingKeyState,
+        LocalHomeMotion provides homeMotion,
         LocalOverscrollConfiguration provides null
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -450,8 +483,9 @@ fun LauncherScreen(
                 .graphicsLayer {
                     val shiftPx = opticalMotion.wallpaperShiftProvider()
                     // BackdropShaderPack.mapFromRoot inverts exactly this transform + Crop: keep in sync
-                    scaleX = opticalMotion.wallpaperScale
-                    scaleY = opticalMotion.wallpaperScale
+                    val wallScale = opticalMotion.wallpaperScaleProvider()
+                    scaleX = wallScale
+                    scaleY = wallScale
                     translationX = shiftPx
                 }
 
@@ -481,7 +515,7 @@ fun LauncherScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = maxOf(depth(), dockHidden())
+                            alpha = maxOf(depth(), dockHidden(), homeMotion.appDepth.value.coerceIn(0f, 1f) * 0.8f)
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                         .then(parallaxModifier)
@@ -494,12 +528,15 @@ fun LauncherScreen(
                     .fillMaxSize()
                     .graphicsLayer {
                         val d = depth()
-                        val combinedScale = (1f - 0.05f * d) * outgoingHomeScale.value * springboardReturnScale.value
+                        val combinedScale = (1f - 0.05f * d) * homeMotion.homeScale
                         scaleX = combinedScale
                         scaleY = combinedScale
                         translationY = spotlightPullPx * 0.32f
-                        val radius = (d * 18.dp.toPx()).roundToInt()
-                        renderEffect = if (radius >= 2) {
+                        val away = homeMotion.appDepth.value.coerceIn(0f, 1f)
+                        val radius = (maxOf(d * 18f, away * 10f).dp.toPx()).roundToInt()
+                        // Without live blur (before Android 12, low-memory phones) Home fades back instead
+                        alpha = if (canBlur) 1f else 1f - 0.72f * d
+                        renderEffect = if (canBlur && radius >= 2) {
                             BlurEffect(radius.toFloat(), radius.toFloat(), TileMode.Decal)
                         } else null
                     }
@@ -818,7 +855,7 @@ fun LauncherScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .graphicsLayer {
-                                translationY = dockHidden() * size.height
+                                translationY = dockHidden() * size.height + homeMotion.dockDrop() * 26.dp.toPx()
                             }
                     )
                 }

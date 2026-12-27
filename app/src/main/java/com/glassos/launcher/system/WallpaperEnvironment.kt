@@ -1,5 +1,7 @@
 package com.glassos.launcher.system
 
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.graphics.ImageDecoder
 import android.app.WallpaperColors
 import android.app.WallpaperManager
@@ -92,17 +94,41 @@ val LocalWallpaperEnv = compositionLocalOf { WallpaperEnvironment() }
 object CustomWallpaperStorage {
     fun file(context: Context): File = File(context.filesDir, CUSTOM_WALLPAPER_FILENAME)
 
+    /** Decodes at a sane size with the camera rotation applied, so portrait photos do not come in sideways. */
+    private fun decodeUpright(context: Context, uri: Uri): Bitmap? {
+        fun sampleFor(longSide: Int): Int {
+            var sample = 1
+            while (longSide / sample > 2600) sample *= 2
+            return sample
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(sampleFor(maxOf(info.size.width, info.size.height)))
+            }
+        }
+        val resolver = context.contentResolver
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        opts.inSampleSize = sampleFor(maxOf(opts.outWidth, opts.outHeight))
+        opts.inJustDecodeBounds = false
+        val raw = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        val degrees = resolver.openInputStream(uri)?.use { stream ->
+            when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+        if (degrees == 0f) return raw
+        return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(degrees) }, true)
+    }
+
     suspend fun saveFromUri(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            // ImageDecoder applies the EXIF rotation, so portrait camera photos no longer come in sideways
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            val bmp = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val maxDim = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
-                var sample = 1
-                while (maxDim / sample > 2600) sample *= 2
-                decoder.setTargetSampleSize(sample)
-            }
+            val bmp = decodeUpright(context, uri) ?: return@runCatching false
 
             val outFile = file(context)
             FileOutputStream(outFile).use { fos ->

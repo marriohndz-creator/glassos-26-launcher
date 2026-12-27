@@ -259,7 +259,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sourceView: View? = null,
         sourceBounds: Rect? = null
     ) {
-        if (repository.launchApp(app, launcherContext, sourceView, sourceBounds)) {
+        if (repository.launchApp(
+                app, launcherContext, sourceView, sourceBounds,
+                growFromIcon = _uiState.value.layout.settings.popOpenAnimation
+            )) {
             // Bookkeeping waits until the system transition is over: it used to recompose Home mid-animation
             viewModelScope.launch {
                 delay(600)

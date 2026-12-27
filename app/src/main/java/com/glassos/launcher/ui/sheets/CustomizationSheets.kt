@@ -380,6 +380,11 @@ fun CustomizeLauncherOverlay(
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
                                 )
                                 SettingSwitchRow(
+                                    title = "Abrir apps creciendo desde el ícono",
+                                    checked = settings.popOpenAnimation,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(popOpenAnimation = it) } }
+                                )
+                                SettingSwitchRow(
                                     title = "Agregar apps nuevas al inicio",
                                     checked = settings.newAppsToHome,
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(newAppsToHome = it) } }

@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.LocalHomeMotion
 import androidx.compose.runtime.State
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
@@ -105,6 +106,8 @@ fun IosFolderTile(
     )
 
     val placed = remember { CoordinatesHolder() }
+    val homeMotion = LocalHomeMotion.current
+    RegisterIconPlace("folder:" + folder.id, placed)
 
     val jiggleAngle: State<Float>? = if (isJiggleMode) {
         val phase = remember(folder.id) { (abs(folder.id.hashCode()) % 6) * 26 }
@@ -128,8 +131,9 @@ fun IosFolderTile(
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scale * (homeMotion?.iconScale(placed.coordinates) ?: 1f)
+                scaleX = s
+                scaleY = s
                 rotationZ = jiggleAngle?.value ?: 0f
             }
             .instantPress(pressedState)

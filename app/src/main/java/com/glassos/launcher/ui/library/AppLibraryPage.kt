@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.library
 
+import com.glassos.launcher.ui.components.RegisterIconPlace
+import com.glassos.launcher.ui.components.CoordinatesHolder
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -378,7 +380,8 @@ private fun PodIconSlot(
     modifier: Modifier = Modifier
 ) {
     val useIosPack = LocalIos26IconPackEnabled.current
-    var tileRect by remember { mutableStateOf<Rect?>(null) }
+    val placed = remember { CoordinatesHolder() }
+    if (app != null) RegisterIconPlace(app.key, placed)
 
     Box(
         modifier = modifier.fillMaxHeight(),
@@ -396,14 +399,11 @@ private fun PodIconSlot(
                 size = 62.dp,
                 liveIconType = liveType,
                 modifier = Modifier
-                    .onGloballyPositioned { coords ->
-                        val b = coords.boundsInRoot()
-                        tileRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                    }
+                    .onGloballyPositioned { placed.coordinates = it }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { onLaunchApp(app, tileRect) }
+                        onClick = { onLaunchApp(app, placed.rootRect()) }
                     )
             )
         }

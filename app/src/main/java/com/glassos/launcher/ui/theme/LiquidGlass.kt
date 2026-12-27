@@ -8,7 +8,6 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -82,6 +81,9 @@ enum class LiquidGlassKind {
  */
 private val LocalInsideGlass = staticCompositionLocalOf { false }
 
+/** False on low-memory phones: glass keeps its look but skips the lens shader and live blur. */
+val LocalFullEffects = staticCompositionLocalOf { true }
+
 /** Text and icon colour for content on glass: white, or near-black inside a light menu or panel. */
 val LocalGlassInk = staticCompositionLocalOf { Color.White }
 val DarkGlassInk = Color(0xFF12141C)
@@ -99,25 +101,21 @@ object IosMotion {
         )
     }
 
-    fun <T> snappy(): SpringSpec<T> = spring(
-        dampingRatio = 0.84f,
-        stiffness = 460f
-    )
+    // One rhythm for everything that moves: quick (touch), standard (open, close, change) and soft (settle).
+    // The curves further down are only for glass being squeezed or dragged.
+    fun <T> quick(): SpringSpec<T> = fromApple(0.26f, 0.86f)
 
-    fun <T> fluid(): SpringSpec<T> = spring(
-        dampingRatio = 0.82f,
-        stiffness = 340f
-    )
+    fun <T> standard(): SpringSpec<T> = fromApple(0.36f, 0.86f)
 
-    fun <T> tapBounce(): SpringSpec<T> = spring(
-        dampingRatio = 0.66f,
-        stiffness = 620f
-    )
+    fun <T> soft(): SpringSpec<T> = fromApple(0.50f, 0.92f)
 
-    fun <T> gentle(): SpringSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 280f
-    )
+    fun <T> snappy(): SpringSpec<T> = quick()
+
+    fun <T> fluid(): SpringSpec<T> = standard()
+
+    fun <T> tapBounce(): SpringSpec<T> = fromApple(0.28f, 0.68f)
+
+    fun <T> gentle(): SpringSpec<T> = soft()
 
     /** Finger down: quick swell with virtually no overshoot (0.22s, 0.86). */
     fun <T> liquidPress(): SpringSpec<T> = fromApple(0.22f, 0.86f)
@@ -241,21 +239,31 @@ float3 glassEdge(float2 fragCoord) {
     return float3(0.0, sgn.y, uRadius - q.y);
 }
 
-// One hairline that glints on the two corners facing the light, plus a faint inner falloff
-float glassRim(float3 e) {
-    float d = max(e.z, 0.0);
-    float facing = dot(e.xy, uLight);
-    float glint = facing > 0.0 ? facing * facing * facing : -0.62 * facing * facing * facing;
-    float line = 1.0 - smoothstep(0.45 * uDensity, 1.25 * uDensity, d);
-    float inner = 1.0 - smoothstep(0.0, uBezel * 0.7, d);
-    return uRim * (line * (0.15 + 0.60 * glint) + inner * inner * (0.03 + 0.07 * glint));
+// The edge is a convex lens, h = (1 - x^4)^(1/4) with x = 0 where the bezel starts and 1 at the rim.
+// Its slope gives a true 3D surface normal; everything else (refraction, reflection, highlight) follows it.
+float3 lensNormal(float3 e, float x, float thick) {
+    float h = pow(max(1.0 - x * x * x * x, 0.0), 0.25);
+    float slope = min(x * x * x / max(h * h * h, 0.02), 6.0) * thick / uBezel;
+    return normalize(float3(e.xy * slope, 1.0));
+}
+
+// One light above the phone: it glances off the near edge and leaves, weaker, through the opposite one
+float lensLight(float3 e, float3 n, float x) {
+    float3 h1 = normalize(normalize(float3(uLight * 0.95, 0.62)) + float3(0.0, 0.0, 1.0));
+    float3 h2 = normalize(normalize(float3(uLight * -0.95, 0.62)) + float3(0.0, 0.0, 1.0));
+    float s1 = pow(max(dot(n, h1), 0.0), 90.0);
+    float s2 = pow(max(dot(n, h2), 0.0), 60.0);
+    float facing = abs(dot(e.xy, uLight));
+    float line = 1.0 - smoothstep(0.35 * uDensity, 1.05 * uDensity, max(e.z, 0.0));
+    return uRim * (smoothstep(0.02, 0.25, x) * (0.75 * s1 + 0.26 * s2)
+        + line * (0.11 + 0.42 * facing * facing * sqrt(facing)));
 }
 """
 
 /**
  * Glass over a wallpaper the launcher draws itself (built-in or gallery photo).
- * The centre is exactly 1:1 with the wallpaper; only the thin bezel bends light, inwards, along the
- * profile of a rounded lens edge. No magnification, no colour wash, no grain.
+ * The flat centre is exactly 1:1 with the wallpaper. In the bezel light obeys the lens: Snell refraction
+ * (n = 1.5, barely different per colour), Fresnel reflection of the surroundings and absorption by depth.
  */
 private const val GLASS_REFRACT_AGSL = GLASS_COMMON_AGSL + """
 uniform shader uClear;
@@ -266,8 +274,7 @@ uniform float2 uOrigin;
 uniform float2 uAxisX;
 uniform float2 uAxisY;
 uniform float4 uMap;
-uniform float uBend;
-uniform float uDispersion;
+uniform float uThick;
 uniform float uFrostMix;
 uniform float uDark;
 uniform float4 uVeil;
@@ -278,28 +285,50 @@ float2 wallUv(float2 local) {
     return root * uMap.xy + uMap.zw;
 }
 
+float2 snell(float3 n, float index, float depth) {
+    float3 r = refract(float3(0.0, 0.0, -1.0), n, 1.0 / index);
+    return r.xy / max(-r.z, 0.2) * depth;
+}
+
 half4 main(float2 fragCoord) {
     float3 e = glassEdge(fragCoord);
-    float t = clamp(1.0 - max(e.z, 0.0) / uBezel, 0.0, 1.0);
-    float bend = 1.0 - sqrt(max(1.0 - t * t, 0.0));
-    float2 shift = -e.xy * (bend * uBend);
+    float x = clamp(1.0 - max(e.z, 0.0) / uBezel, 0.0, 1.0);
+    float2 uv = wallUv(fragCoord);
+    half3 clear;
+    float3 n = float3(0.0, 0.0, 1.0);
+    float depth = uThick;
 
-    float2 uv = wallUv(fragCoord + shift);
-    half3 clear = uClear.eval(uv * uClearDim).rgb;
-    if (bend > 0.02) {
-        clear.r = uClear.eval(wallUv(fragCoord + shift * (1.0 + uDispersion)) * uClearDim).r;
-        clear.b = uClear.eval(wallUv(fragCoord + shift * (1.0 - uDispersion)) * uClearDim).b;
+    if (x > 0.0) {
+        n = lensNormal(e, x, uThick);
+        depth = uThick * (0.35 + pow(max(1.0 - x * x * x * x, 0.0), 0.25)) / 1.35;
+        uv = wallUv(fragCoord + snell(n, 1.512, depth * 1.35));
+        clear.r = uClear.eval(wallUv(fragCoord + snell(n, 1.500, depth * 1.35)) * uClearDim).r;
+        clear.g = uClear.eval(uv * uClearDim).g;
+        clear.b = uClear.eval(wallUv(fragCoord + snell(n, 1.528, depth * 1.35)) * uClearDim).b;
+    } else {
+        clear = uClear.eval(uv * uClearDim).rgb;
     }
     half3 frost = uFrost.eval(uv * uFrostDim).rgb;
-    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.55 * bend)));
+    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.6 * x)));
+
+    // Beer-Lambert: the thicker the glass, the slightly deeper and cooler its colour
+    col *= half3(exp(float3(-0.045, -0.020, -0.012) * (depth / uThick)));
 
     // Keep white labels legible: over bright areas the glass dims a little instead of adding white
     float lum = dot(float3(frost), float3(0.299, 0.587, 0.114));
     float bright = smoothstep(0.45, 0.85, lum) * (1.0 - uDark);
-    col *= half(1.0 - 0.12 * bright);
+    col *= half(1.0 - 0.10 * bright);
     col = mix(col, half3(uVeil.rgb), half(uVeil.a * (1.0 - 0.60 * bright)));
 
-    col += half3(half(glassRim(e)));
+    if (x > 0.0) {
+        // Fresnel: seen at a glancing angle, the rim mirrors what lies just outside
+        float fresnel = (0.04 + 0.96 * pow(1.0 - n.z, 5.0)) * smoothstep(0.0, 0.35, x);
+        half3 around = uFrost.eval(wallUv(fragCoord + e.xy * (uBezel * 2.6)) * uFrostDim).rgb;
+        col = mix(col, around * 1.15 + half3(0.10), half(clamp(fresnel, 0.0, 0.75)));
+        // Volume: the side facing away from the light is in its own shade
+        col *= half(1.0 - 0.13 * x * x * max(-dot(e.xy, uLight), 0.0));
+        col += half3(half(lensLight(e, n, x)));
+    }
     return half4(clamp(col, half3(0.0), half3(1.0)), 1.0);
 }
 """
@@ -313,7 +342,9 @@ private const val GLASS_VEIL_AGSL = GLASS_COMMON_AGSL + """
 uniform float4 uVeil;
 
 half4 main(float2 fragCoord) {
-    float rim = clamp(glassRim(glassEdge(fragCoord)), 0.0, 1.0);
+    float3 e = glassEdge(fragCoord);
+    float x = clamp(1.0 - max(e.z, 0.0) / uBezel, 0.0, 1.0);
+    float rim = x > 0.0 ? clamp(lensLight(e, lensNormal(e, x, uBezel * 0.95), x), 0.0, 1.0) : 0.0;
     float a = uVeil.a + rim * (1.0 - uVeil.a);
     return half4(half3(uVeil.rgb * uVeil.a * (1.0 - rim) + float3(rim)), half(a));
 }
@@ -412,8 +443,9 @@ fun Modifier.liquidGlass(
     val isLens = kind == LiquidGlassKind.LENS
 
     // A failed compile leaves null and falls through to the plain Compose rendering below
-    val agsl = remember(samplesWallpaper) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    val fullEffects = LocalFullEffects.current
+    val agsl = remember(samplesWallpaper, fullEffects) {
+        if (fullEffects && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
                 RuntimeShader(if (samplesWallpaper) GLASS_REFRACT_AGSL else GLASS_VEIL_AGSL)
             }.getOrNull()
@@ -446,13 +478,22 @@ fun Modifier.liquidGlass(
         .then(
             // Neutral depth only. Translucent glass casts none: it would show through its own body.
             if (elevation > 0.dp && (samplesWallpaper || lightBackdrop || onLight)) {
-                Modifier.shadow(
-                    elevation = elevation,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.10f),
-                    spotColor = Color.Black.copy(alpha = 0.20f)
-                )
+                // Two shadows, as real objects have: a wide soft one and a tight one where it almost touches
+                Modifier
+                    .shadow(
+                        elevation = elevation,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.09f),
+                        spotColor = Color.Black.copy(alpha = 0.18f)
+                    )
+                    .shadow(
+                        elevation = 1.5.dp,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.10f),
+                        spotColor = Color.Black.copy(alpha = 0.26f)
+                    )
             } else Modifier
         )
         .clip(shape)
@@ -460,7 +501,7 @@ fun Modifier.liquidGlass(
             val glassSize = Size(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             val minDim = minOf(glassSize.width, glassSize.height)
             val corner = resolveCorner(shape, glassSize, this)
-            val bezel = (minDim * 0.26f).coerceIn(5f * density, 17f * density)
+            val bezel = (minDim * 0.25f).coerceIn(5f * density, 17f * density)
                 .times(bezelScale.coerceIn(0.8f, 1.3f))
                 .coerceIn(1f, (minDim * 0.5f).coerceAtLeast(1f))
             val rim = if (onLight) 0.3f else if (solidBody) 0.6f else 1f
@@ -477,8 +518,7 @@ fun Modifier.liquidGlass(
                             agsl.setInputShader("uFrost", pack.frostShader)
                             agsl.setFloatUniform("uClearDim", pack.clearWidth, pack.clearHeight)
                             agsl.setFloatUniform("uFrostDim", pack.frostWidth, pack.frostHeight)
-                            agsl.setFloatUniform("uBend", bezel * 1.12f)
-                            agsl.setFloatUniform("uDispersion", if (solidBody) 0f else 0.06f)
+                            agsl.setFloatUniform("uThick", bezel * 0.95f)
                             agsl.setFloatUniform(
                                 "uFrostMix",
                                 when {
@@ -497,7 +537,7 @@ fun Modifier.liquidGlass(
                     }.getOrNull()
                 } else null
 
-            // Android 12 (no AGSL): the same frosted wallpaper, still aligned, without edge refraction
+            // Before Android 13 and on low-memory phones (no AGSL): the same frosted wallpaper, still aligned, without edge refraction
             val legacyShader = if (glassBrush == null && pack != null) {
                 BitmapShader(pack.frostBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             } else null
@@ -520,7 +560,7 @@ fun Modifier.liquidGlass(
                     pack.mapFromRoot(
                         place.rootWidth,
                         place.rootHeight,
-                        optical.wallpaperScale,
+                        optical.wallpaperScaleProvider(),
                         optical.wallpaperShiftProvider(),
                         map
                     )
@@ -631,8 +671,11 @@ fun Modifier.liquidPress(
                 val base = 1f + (grow ?: naturalGrow)
 
                 touchCenter = down.position
-                scope.launch { sx.animateTo(base, IosMotion.liquidPress()) }
-                scope.launch { sy.animateTo(base, IosMotion.liquidPress()) }
+                // Gel under a fingertip: it spreads sideways and flattens, keeping its volume
+                val pressedX = 1f + (base - 1f) * 1.25f
+                val pressedY = 1f + (base - 1f) * 0.45f
+                scope.launch { sx.animateTo(pressedX, IosMotion.liquidPress()) }
+                scope.launch { sy.animateTo(pressedY, IosMotion.liquidPress()) }
                 scope.launch { glowAlpha.animateTo(1f, tween(80)) }
 
                 val startPos = down.position
@@ -664,8 +707,8 @@ fun Modifier.liquidPress(
                     val targetTx = sign(dx) * (reach * cx * base) * 0.5f + IosMotion.rubberband(dx, leanPx, 0.4f)
                     val targetTy = sign(dy) * (reach * cy * base) * 0.5f + IosMotion.rubberband(dy, leanPx, 0.4f)
 
-                    scope.launch { sx.animateTo(base * (1f + ex - ey * 0.35f), IosMotion.liquidFollow()) }
-                    scope.launch { sy.animateTo(base * (1f + ey - ex * 0.35f), IosMotion.liquidFollow()) }
+                    scope.launch { sx.animateTo(pressedX * (1f + ex - ey * 0.35f), IosMotion.liquidFollow()) }
+                    scope.launch { sy.animateTo(pressedY * (1f + ey - ex * 0.35f), IosMotion.liquidFollow()) }
                     scope.launch { tx.animateTo(targetTx, IosMotion.liquidFollow()) }
                     scope.launch { ty.animateTo(targetTy, IosMotion.liquidFollow()) }
                 }

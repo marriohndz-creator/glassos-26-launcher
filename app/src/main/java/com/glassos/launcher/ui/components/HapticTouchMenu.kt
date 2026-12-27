@@ -297,7 +297,7 @@ private fun <T> AnchoredPopupScaffold(
             activeBounds = sourceBounds
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = com.glassos.launcher.ui.theme.IosMotion.lensLift()
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.standard()
             ) {
                 onProgressChanged(value)
             }
@@ -305,7 +305,7 @@ private fun <T> AnchoredPopupScaffold(
         } else if (renderedTarget != null) {
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = com.glassos.launcher.ui.theme.IosMotion.liquidPress()
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.quick()
             ) {
                 onProgressChanged(value)
             }

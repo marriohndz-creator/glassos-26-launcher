@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
@@ -148,6 +149,7 @@ fun LiquidGlassDockArea(
         // Floating iOS 26 Liquid Glass Dock Capsule
         LiquidGlassSurface(
             modifier = Modifier
+                .widthIn(max = 480.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 13.dp),
             shape = RoundedCornerShape(37.dp),

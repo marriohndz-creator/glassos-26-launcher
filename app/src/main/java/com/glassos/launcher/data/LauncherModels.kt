@@ -112,7 +112,9 @@ data class LauncherSettings(
     val customWallpaperVersion: Int = 0,
     val rightSwipeNotifications: Boolean = true,
     /** Off: newly installed apps only appear in the App Library, so Home stays the way the user left it. */
-    val newAppsToHome: Boolean = false
+    val newAppsToHome: Boolean = false,
+    /** Apps grow out of their icon; off = the previous circular reveal. */
+    val popOpenAnimation: Boolean = true
 )
 
 @Serializable

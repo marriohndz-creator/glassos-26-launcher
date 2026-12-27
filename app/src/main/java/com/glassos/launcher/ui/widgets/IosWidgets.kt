@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.widgets
 
+import android.os.Build
 import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -215,10 +216,17 @@ private fun RealAndroidWidgetCard(
                                     val wDp = wPx / density
                                     val hDp = hPx / density
                                     runCatching {
-                                        hostView.updateAppWidgetSize(
-                                            android.os.Bundle.EMPTY,
-                                            listOf(android.util.SizeF(wDp, hDp))
-                                        )
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            hostView.updateAppWidgetSize(
+                                                android.os.Bundle.EMPTY,
+                                                listOf(android.util.SizeF(wDp, hDp))
+                                            )
+                                        } else {
+                                            @Suppress("DEPRECATION")
+                                            hostView.updateAppWidgetSize(
+                                                null, wDp.toInt(), hDp.toInt(), wDp.toInt(), hDp.toInt()
+                                            )
+                                        }
                                     }
                                 }
                             }
