@@ -306,7 +306,7 @@ private fun Weather26WidgetCard(
                     )
                 }
                 Text(
-                    text = "${weather.tempC}°",
+                    text = weather.tempText,
                     color = Color.White,
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Light,
@@ -332,7 +332,7 @@ private fun Weather26WidgetCard(
                         )
                     }
                     Text(
-                        text = "Máx ${weather.highC}°  Mín ${weather.lowC}°",
+                        text = "Máx ${weather.highText}  Mín ${weather.lowText}",
                         color = Color.White.copy(alpha = 0.80f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -369,7 +369,7 @@ private fun Weather26WidgetCard(
                             )
                         }
                         Text(
-                            text = "${weather.tempC}°",
+                            text = weather.tempText,
                             color = Color.White,
                             fontSize = 44.sp,
                             fontWeight = FontWeight.Light,
@@ -395,7 +395,7 @@ private fun Weather26WidgetCard(
                             maxLines = 1
                         )
                         Text(
-                            text = "Máx ${weather.highC}° · Mín ${weather.lowC}°",
+                            text = "Máx ${weather.highText} · Mín ${weather.lowText}",
                             color = Color.White.copy(alpha = 0.82f),
                             fontSize = 11.5.sp,
                             maxLines = 1

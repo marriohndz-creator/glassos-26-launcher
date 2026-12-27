@@ -290,7 +290,16 @@ class LayoutStore(private val context: Context) {
         dockPackages: List<String?>
     ): PersistedLayout {
         val byKey = apps.associateBy { it.key }
-        val dock = fillDock(current.dockAppKeys.filter { it in byKey }.take(4), apps, dockPackages)
+        // Older versions filled the phone slot with Contacts; make room for the dialer
+        val hasDialer = current.dockAppKeys.any { byKey[it]?.packageName == dockPackages.firstOrNull() }
+        val savedDock = current.dockAppKeys.filter { it in byKey }.take(4)
+        val dialer = apps.firstOrNull { it.packageName == dockPackages.firstOrNull() }?.key
+        val dock = fillDock(
+            if (hasDialer || dialer == null) savedDock
+            else savedDock.map { key -> if (key.contains("contacts")) dialer else key }.distinct(),
+            apps,
+            dockPackages
+        )
         val used = dock.toMutableSet()
 
         val ownFolders = current.pages.flatten().filterIsInstance<HomeItem.FolderSlot>().mapNotNull { folder ->
