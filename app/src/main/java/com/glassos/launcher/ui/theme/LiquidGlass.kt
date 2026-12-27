@@ -397,8 +397,24 @@ private fun resolveCorner(shape: Shape, size: Size, density: Density): GlassCorn
     }
 }
 
+/**
+ * Holds the shader so that code shared with older phones never names [RuntimeShader]: before Android 13
+ * the class does not exist, and even casting a null to it closes the app.
+ */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun RuntimeShader.setGlassShape(size: Size, corner: GlassCorner, bezel: Float, density: Float, rim: Float) {
+private class GlassProgram(source: String) {
+    val shader = RuntimeShader(source)
+    val brush: ShaderBrush get() = ShaderBrush(shader)
+
+    fun setFloatUniform(name: String, a: Float) = shader.setFloatUniform(name, a)
+    fun setFloatUniform(name: String, a: Float, b: Float) = shader.setFloatUniform(name, a, b)
+    fun setFloatUniform(name: String, a: Float, b: Float, c: Float, d: Float) =
+        shader.setFloatUniform(name, a, b, c, d)
+    fun setInputShader(name: String, input: Shader) = shader.setInputShader(name, input)
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun GlassProgram.setGlassShape(size: Size, corner: GlassCorner, bezel: Float, density: Float, rim: Float) {
     setFloatUniform("uSize", size.width, size.height)
     setFloatUniform("uRadius", corner.radius)
     setFloatUniform("uCurve", corner.curve)
@@ -409,7 +425,7 @@ private fun RuntimeShader.setGlassShape(size: Size, corner: GlassCorner, bezel: 
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun RuntimeShader.setGlassPlacement(place: GlassPlacement, map: FloatArray) {
+private fun GlassProgram.setGlassPlacement(place: GlassPlacement, map: FloatArray) {
     setFloatUniform("uOrigin", place.origin.x, place.origin.y)
     setFloatUniform("uAxisX", place.axisX.x, place.axisX.y)
     setFloatUniform("uAxisY", place.axisY.x, place.axisY.y)
@@ -447,7 +463,7 @@ fun Modifier.liquidGlass(
     val agsl = remember(samplesWallpaper, fullEffects) {
         if (fullEffects && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching {
-                RuntimeShader(if (samplesWallpaper) GLASS_REFRACT_AGSL else GLASS_VEIL_AGSL)
+                GlassProgram(if (samplesWallpaper) GLASS_REFRACT_AGSL else GLASS_VEIL_AGSL)
             }.getOrNull()
         } else null
     }
@@ -533,7 +549,7 @@ fun Modifier.liquidGlass(
                                 map
                             )
                         }
-                        ShaderBrush(agsl)
+                        agsl.brush
                     }.getOrNull()
                 } else null
 
