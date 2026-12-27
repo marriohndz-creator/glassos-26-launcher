@@ -83,8 +83,8 @@ data class HomeWidgetItem(
 
 @Serializable
 enum class IconStyle(val label: String) {
+    CLASSIC("Natural"),
     LIQUID_GLASS("Cristal 26"),
-    CLASSIC("Clásico"),
     DARK("Oscuro"),
     TINTED("Tintado")
 }
@@ -92,7 +92,7 @@ enum class IconStyle(val label: String) {
 @Serializable
 @Immutable
 data class LauncherSettings(
-    val iconStyle: IconStyle = IconStyle.LIQUID_GLASS,
+    val iconStyle: IconStyle = IconStyle.CLASSIC,
     val tintColorArgb: Long = 0xFF64D2FF,
     val showLabels: Boolean = true,
     val largeIcons: Boolean = false,
@@ -102,6 +102,7 @@ data class LauncherSettings(
     val enableBadges: Boolean = true,
     val enableHaptics: Boolean = true,
     val useIos26IconPack: Boolean = true,
+    val iconPackPackage: String? = null,
     val useBuiltInIosWallpaper: Boolean = false,
     val rightSwipeNotifications: Boolean = true
 )

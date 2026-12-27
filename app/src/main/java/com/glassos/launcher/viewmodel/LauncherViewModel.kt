@@ -68,6 +68,7 @@ data class LauncherUiState(
     val appsByKey: Map<String, AppInfo> = emptyMap(),
     val allApps: List<AppInfo> = emptyList(),
     val categorizedApps: List<Pair<AppCategory, List<AppInfo>>> = emptyList(),
+    val installedIconPacks: List<com.glassos.launcher.data.InstalledIconPack> = emptyList(),
     val layout: PersistedLayout = PersistedLayout(),
     val badgesByPackage: Map<String, Int> = emptyMap(),
     val isJiggleMode: Boolean = false,
@@ -142,8 +143,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun loadAppsAndLayout() {
         viewModelScope.launch {
             val apps = repository.loadInstalledApps()
+            val packs = iconCache.iconPackManager.queryInstalledIconPacks()
             val layout = layoutStore.loadOrCreateDefault(apps)
-            updateAppState(apps, layout)
+            updateAppState(apps, layout, packs)
             // Warm icon cache for Dock + Page 0 immediately on background threads
             val priorityKeys = LinkedHashSet<String>().apply {
                 addAll(layout.dockAppKeys)
@@ -158,6 +160,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             iconCache.preloadBatch(
                 apps = priorityKeys.mapNotNull { map[it] },
                 useIosPack = layout.settings.useIos26IconPack,
+                iconPackPackage = layout.settings.iconPackPackage,
                 maxCount = 40
             )
         }
@@ -166,14 +169,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun refreshInstalledApps() {
         viewModelScope.launch {
             val apps = repository.loadInstalledApps()
+            val packs = iconCache.iconPackManager.queryInstalledIconPacks()
             val currentLayout = _uiState.value.layout
             val reconciled = layoutStore.reconcileWithInstalledApps(currentLayout, apps)
-            updateAppState(apps, reconciled)
+            updateAppState(apps, reconciled, packs)
             schedulePersist(reconciled)
         }
     }
 
-    private fun updateAppState(apps: List<AppInfo>, layout: PersistedLayout) {
+    private fun updateAppState(
+        apps: List<AppInfo>,
+        layout: PersistedLayout,
+        packs: List<com.glassos.launcher.data.InstalledIconPack> = _uiState.value.installedIconPacks
+    ) {
         val byKey = apps.associateBy { it.key }
         val categorized = apps
             .groupBy { it.category }
@@ -187,6 +195,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 appsByKey = byKey,
                 allApps = apps,
                 categorizedApps = categorized,
+                installedIconPacks = packs,
                 layout = layout
             )
         }

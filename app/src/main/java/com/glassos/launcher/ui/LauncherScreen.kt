@@ -1,6 +1,8 @@
 package com.glassos.launcher.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
@@ -56,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -70,6 +73,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -77,13 +81,16 @@ import com.glassos.launcher.R
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.BuiltInWidgetType
 import com.glassos.launcher.data.HomeItem
+import com.glassos.launcher.system.LocalWallpaperEnv
 import com.glassos.launcher.system.rememberSystemSnapshot
+import com.glassos.launcher.system.rememberWallpaperEnvironment
 import com.glassos.launcher.ui.components.ExpandedFolderOverlay
 import com.glassos.launcher.ui.components.FolderContextMenuOverlay
 import com.glassos.launcher.ui.components.HapticTouchMenuOverlay
 import com.glassos.launcher.ui.components.LandingIconEvent
 import com.glassos.launcher.ui.components.LiquidGlassDockArea
 import com.glassos.launcher.ui.components.LocalIconBoundsRegistry
+import com.glassos.launcher.ui.components.LocalIconPackPackage
 import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
 import com.glassos.launcher.ui.components.LocalLandingIconEvent
 import com.glassos.launcher.ui.components.LocalLaunchingIconKey
@@ -131,10 +138,36 @@ fun LauncherScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val settings = state.layout.settings
+    val wallpaperEnv = rememberWallpaperEnvironment(settings.useBuiltInIosWallpaper)
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val homePageCount = state.layout.pages.size.coerceAtLeast(1)
     val totalPages = homePageCount + 1 // Last page = App Library
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
+
+    // Automatic status bar icon contrast for light vs dark Pixel wallpapers (0% idle cost)
+    LaunchedEffect(wallpaperEnv.isLightWallpaper) {
+        val window = (activityContext as? Activity)?.window ?: return@LaunchedEffect
+        WindowInsetsControllerCompat(window, view).isAppearanceLightStatusBars = wallpaperEnv.isLightWallpaper
+    }
+
+    // Real system WallpaperManager parallax synced smoothly to HorizontalPager (0% idle cost)
+    val wallpaperManager = remember(activityContext) {
+        runCatching { WallpaperManager.getInstance(activityContext) }.getOrNull()
+    }
+    LaunchedEffect(pagerState, totalPages, settings.useBuiltInIosWallpaper) {
+        val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+        runCatching { wallpaperManager?.setWallpaperOffsetSteps(1f / maxIdx, 1f) }
+        snapshotFlow {
+            ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx).coerceIn(0f, 1f)
+        }.collect { fraction ->
+            if (!settings.useBuiltInIosWallpaper) {
+                val token = view.windowToken
+                if (token != null) {
+                    runCatching { wallpaperManager?.setWallpaperOffsets(token, fraction, 0.5f) }
+                }
+            }
+        }
+    }
 
     val isAppLibraryPage by remember(homePageCount) {
         derivedStateOf { pagerState.currentPage == homePageCount }
@@ -228,9 +261,9 @@ fun LauncherScreen(
         state.folderPickerAppKey != null ||
         state.editingNoteWidgetId != null
 
-    val hasNonPopOverlay = state.isSpotlightOpen ||
+    // Notice state.isSettingsOpen is excluded so Cristal 26 provides a crystal-clear LIVE preview above the sheet!
+    val hasBlurringOverlay = state.isSpotlightOpen ||
         state.isWidgetGalleryOpen ||
-        state.isSettingsOpen ||
         state.folderPickerAppKey != null ||
         state.editingNoteWidgetId != null
 
@@ -260,8 +293,8 @@ fun LauncherScreen(
 
     // Hardware blur strictly for persistent in-launcher overlays (0dp at idle = 0% battery drain!)
     val targetBlur = when {
-        hasNonPopOverlay -> 20.dp
-        maxPopProgress > 0.02f -> (maxPopProgress * 20f).dp
+        hasBlurringOverlay -> 20.dp
+        maxPopProgress > 0.02f -> (maxPopProgress * 18f).dp
         pullProgress > 0.03f -> (pullProgress * 16f).dp
         else -> 0.dp
     }
@@ -279,7 +312,7 @@ fun LauncherScreen(
 
     val overlayHomeScale = when {
         state.isSpotlightOpen -> 0.95f
-        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.07f)
+        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.045f)
         pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
         else -> outgoingHomeScale
     }
@@ -321,7 +354,9 @@ fun LauncherScreen(
     }
 
     CompositionLocalProvider(
+        LocalWallpaperEnv provides wallpaperEnv,
         LocalIos26IconPackEnabled provides settings.useIos26IconPack,
+        LocalIconPackPackage provides settings.iconPackPackage,
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
@@ -337,6 +372,14 @@ fun LauncherScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+                            val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
+                                .coerceIn(0f, 1f)
+                            scaleX = 1.12f
+                            scaleY = 1.12f
+                            translationX = -(frac - 0.5f) * 60f
+                        }
                         .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
                 )
             }
@@ -818,10 +861,11 @@ fun LauncherScreen(
                 }
             )
 
-            // --- OVERLAY 5: LIQUID GLASS CUSTOMIZATION SHEET ---
+            // --- OVERLAY 5: LIQUID GLASS CUSTOMIZATION SHEET (LIVE PREVIEW) ---
             CustomizeLauncherOverlay(
                 visible = state.isSettingsOpen,
                 settings = settings,
+                installedIconPacks = state.installedIconPacks,
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onUpdateSettings = { viewModel.updateSettings(it) },
                 onSetDefaultLauncher = {

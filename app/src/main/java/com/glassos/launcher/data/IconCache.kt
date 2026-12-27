@@ -23,10 +23,14 @@ import kotlinx.coroutines.withContext
  */
 class IconCache(private val context: Context) {
 
+    val iconPackManager = IconPackManager(context)
     private val iconPx: Int = (68 * context.resources.displayMetrics.density).toInt().coerceIn(132, 224)
-    private val cache = object : LruCache<String, ImageBitmap>(260) {}
+    private val cache = object : LruCache<String, ImageBitmap>(300) {}
 
-    private fun cacheKey(app: AppInfo, useIosPack: Boolean): String {
+    private fun cacheKey(app: AppInfo, useIosPack: Boolean, iconPackPackage: String?): String {
+        if (!iconPackPackage.isNullOrBlank()) {
+            return "pack:$iconPackPackage:${app.key}"
+        }
         if (useIosPack) {
             val resId = Ios26IconPack.drawableResFor(app)
             if (resId != null) return "ios26:$resId"
@@ -34,17 +38,36 @@ class IconCache(private val context: Context) {
         return app.key
     }
 
-    fun getCached(app: AppInfo, useIosPack: Boolean = false): ImageBitmap? {
-        return cache.get(cacheKey(app, useIosPack))
+    fun getCached(
+        app: AppInfo,
+        useIosPack: Boolean = false,
+        iconPackPackage: String? = null
+    ): ImageBitmap? {
+        return cache.get(cacheKey(app, useIosPack, iconPackPackage))
     }
 
-    suspend fun loadIcon(app: AppInfo, useIosPack: Boolean = false): ImageBitmap? {
-        val key = cacheKey(app, useIosPack)
+    suspend fun loadIcon(
+        app: AppInfo,
+        useIosPack: Boolean = false,
+        iconPackPackage: String? = null
+    ): ImageBitmap? {
+        val key = cacheKey(app, useIosPack, iconPackPackage)
         cache.get(key)?.let { return it }
 
         return withContext(Dispatchers.Default) {
             cache.get(key)?.let { return@withContext it }
 
+            // 1. External Play Store Icon Pack (if user selected one)
+            if (!iconPackPackage.isNullOrBlank()) {
+                val packDrawable = iconPackManager.loadIconForApp(iconPackPackage, app)
+                if (packDrawable != null) {
+                    val bmp = renderFullBleedSquare(packDrawable, iconPx).asImageBitmap()
+                    cache.put(key, bmp)
+                    return@withContext bmp
+                }
+            }
+
+            // 2. Bundled iOS 26 Icon Pack
             if (useIosPack) {
                 val resId = Ios26IconPack.drawableResFor(app)
                 if (resId != null) {
@@ -64,6 +87,7 @@ class IconCache(private val context: Context) {
                 }
             }
 
+            // 3. System Adaptive/Legacy Icon rendered full-bleed for continuous squircle
             val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return@withContext null
             val activities = launcherApps.getActivityList(app.packageName, Process.myUserHandle())
             val activityInfo = activities.firstOrNull { it.componentName.className == app.activityName }
@@ -75,17 +99,22 @@ class IconCache(private val context: Context) {
             }.getOrNull() ?: return@withContext null
 
             val bitmap = renderFullBleedSquare(drawable, iconPx).asImageBitmap()
-            cache.put(app.key, bitmap)
+            cache.put(key, bitmap)
             bitmap
         }
     }
 
-    suspend fun preloadBatch(apps: List<AppInfo>, useIosPack: Boolean = true, maxCount: Int = 48) {
+    suspend fun preloadBatch(
+        apps: List<AppInfo>,
+        useIosPack: Boolean = true,
+        iconPackPackage: String? = null,
+        maxCount: Int = 48
+    ) {
         withContext(Dispatchers.Default) {
             apps.take(maxCount).forEach { app ->
-                val key = cacheKey(app, useIosPack)
+                val key = cacheKey(app, useIosPack, iconPackPackage)
                 if (cache.get(key) == null) {
-                    loadIcon(app, useIosPack)
+                    loadIcon(app, useIosPack, iconPackPackage)
                 }
             }
         }

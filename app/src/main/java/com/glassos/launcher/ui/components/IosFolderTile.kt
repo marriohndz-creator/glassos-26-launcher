@@ -227,10 +227,11 @@ fun IosFolderTile(
         }
 
         if (showLabel) {
+            val isLightBg = com.glassos.launcher.system.LocalWallpaperEnv.current.isLightWallpaper
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = folder.name,
-                color = Color.White,
+                color = if (isLightBg) Color(0xFF14171F) else Color.White,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -238,9 +239,9 @@ fun IosFolderTile(
                 textAlign = TextAlign.Center,
                 style = TextStyle(
                     shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        offset = Offset(0f, 1.5f),
-                        blurRadius = 4f
+                        color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.52f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 3.5f
                     )
                 ),
                 modifier = Modifier

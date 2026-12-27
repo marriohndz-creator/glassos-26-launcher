@@ -83,13 +83,22 @@ import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import kotlinx.coroutines.launch
 
+private enum class CustomizeTab(val label: String) {
+    STYLE("Estilo"),
+    LAYOUT("Diseño"),
+    SYSTEM("Sistema")
+}
+
 /**
- * iOS 26 Liquid Glass Customization & Launcher Settings bottom sheet.
+ * Studio-grade iOS 26 Live-Preview Customization Sheet:
+ * compact floating bottom panel leaving the real Home Screen crystal-clear above so every change
+ * (icon style, glass intensity, Play Store icon pack, grid size) previews live in real time!
  */
 @Composable
 fun CustomizeLauncherOverlay(
     visible: Boolean,
     settings: LauncherSettings,
+    installedIconPacks: List<com.glassos.launcher.data.InstalledIconPack>,
     onDismiss: () -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onSetDefaultLauncher: () -> Unit,
@@ -97,6 +106,7 @@ fun CustomizeLauncherOverlay(
 ) {
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
+    var activeTab by remember(visible) { mutableStateOf(CustomizeTab.STYLE) }
 
     AnimatedVisibility(
         visible = visible,
@@ -106,7 +116,7 @@ fun CustomizeLauncherOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = 0.08f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -117,50 +127,52 @@ fun CustomizeLauncherOverlay(
             LiquidGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 640.dp)
+                    .heightIn(max = 420.dp)
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {}
                     ),
-                shape = RoundedCornerShape(34.dp),
-                intensity = 0.85f,
+                shape = RoundedCornerShape(30.dp),
+                intensity = 0.88f,
                 darkBackdrop = true,
                 elevation = 24.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Header
+                    // Compact Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "Personalizar GlassOS 26",
+                                text = "Cristal 26",
                                 color = Color.White,
-                                fontSize = 20.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME} • Liquid Glass 120Hz",
+                                text = "v${BuildConfig.VERSION_NAME}",
                                 color = GlassPalette.AccentCyan.copy(alpha = 0.85f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .background(Color.White.copy(alpha = 0.16f), CircleShape)
+                                .size(30.dp)
+                                .background(Color.White.copy(alpha = 0.14f), CircleShape)
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
@@ -168,211 +180,292 @@ fun CustomizeLauncherOverlay(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Cerrar",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
 
-                    // 1. Icon Appearance (iOS 26 Styles)
-                    SectionLabel("ESTILO DE ÍCONOS IOS 26")
+                    // Sleek iOS Segmented Tab Bar
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        IconStyle.entries.forEach { style ->
-                            val selected = settings.iconStyle == style
+                        CustomizeTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(
-                                        if (selected) GlassPalette.AccentBlue.copy(alpha = 0.42f)
-                                        else Color.White.copy(alpha = 0.10f)
+                                        if (selected) Color.White.copy(alpha = 0.22f)
+                                        else Color.Transparent
                                     )
-                                    .border(
-                                        width = if (selected) 1.3.dp else 0.7.dp,
-                                        color = if (selected) GlassPalette.AccentCyan else Color.White.copy(alpha = 0.18f),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                    .clickable { onUpdateSettings { it.copy(iconStyle = style) } }
-                                    .padding(vertical = 11.dp),
+                                    .clickable { activeTab = tab }
+                                    .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = style.label,
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    text = tab.label,
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.68f),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 )
                             }
                         }
                     }
 
-                    // Tint Swatches when TINTED style selected
-                    if (settings.iconStyle == IconStyle.TINTED) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            GlassPalette.TintPresets.forEach { argb ->
-                                val isSel = settings.tintColorArgb == argb
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(argb))
-                                        .border(
-                                            width = if (isSel) 2.5.dp else 1.dp,
-                                            color = if (isSel) Color.White else Color.White.copy(alpha = 0.35f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable { onUpdateSettings { it.copy(tintColorArgb = argb) } },
-                                    contentAlignment = Alignment.Center
+                    // Tab Body (scrollable inside compact height so top Home Screen stays visible!)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (activeTab) {
+                            CustomizeTab.STYLE -> {
+                                SectionLabel("ESTILO DE ÍCONOS")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    if (isSel) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0A0D14),
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    IconStyle.entries.forEach { style ->
+                                        val selected = settings.iconStyle == style
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(
+                                                    if (selected) GlassPalette.AccentBlue.copy(alpha = 0.42f)
+                                                    else Color.White.copy(alpha = 0.09f)
+                                                )
+                                                .border(
+                                                    width = if (selected) 1.2.dp else 0.6.dp,
+                                                    color = if (selected) GlassPalette.AccentCyan else Color.White.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable { onUpdateSettings { it.copy(iconStyle = style) } }
+                                                .padding(vertical = 9.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = style.label,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
                                     }
                                 }
+
+                                if (settings.iconStyle == IconStyle.TINTED) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        GlassPalette.TintPresets.forEach { argb ->
+                                            val isSel = settings.tintColorArgb == argb
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb))
+                                                    .border(
+                                                        width = if (isSel) 2.2.dp else 0.8.dp,
+                                                        color = if (isSel) Color.White else Color.White.copy(alpha = 0.35f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable { onUpdateSettings { it.copy(tintColorArgb = argb) } },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSel) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF0A0D14),
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        SectionLabel("INTENSIDAD DEL CRISTAL")
+                                        Text(
+                                            text = "${(settings.glassIntensity * 100).toInt()}%",
+                                            color = GlassPalette.AccentCyan,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Slider(
+                                        value = settings.glassIntensity,
+                                        onValueChange = { v -> onUpdateSettings { it.copy(glassIntensity = v) } },
+                                        valueRange = 0.2f..1.0f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = GlassPalette.AccentCyan,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                                        )
+                                    )
+                                }
+
+                                SectionLabel("PAQUETE DE ÍCONOS")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ToggleChip(
+                                        label = "Pack iOS 26",
+                                        selected = settings.iconPackPackage == null && settings.useIos26IconPack,
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(iconPackPackage = null, useIos26IconPack = true)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ToggleChip(
+                                        label = "Sistema Pixel",
+                                        selected = settings.iconPackPackage == null && !settings.useIos26IconPack,
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(iconPackPackage = null, useIos26IconPack = false)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (installedIconPacks.isNotEmpty()) {
+                                    installedIconPacks.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            pair.forEach { pack ->
+                                                ToggleChip(
+                                                    label = pack.label,
+                                                    selected = settings.iconPackPackage == pack.packageName,
+                                                    onClick = {
+                                                        onUpdateSettings {
+                                                            it.copy(iconPackPackage = pack.packageName, useIos26IconPack = false)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+
+                                SettingSwitchRow(
+                                    title = "Fondo iOS 26 con blur óptico real",
+                                    checked = settings.useBuiltInIosWallpaper,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(useBuiltInIosWallpaper = it) } }
+                                )
+                            }
+
+                            CustomizeTab.LAYOUT -> {
+                                SectionLabel("CUADRÍCULA Y TAMAÑO")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ToggleChip(
+                                        label = "Cuadrícula 4×6",
+                                        selected = settings.columns == 4,
+                                        onClick = { onUpdateSettings { it.copy(columns = 4) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ToggleChip(
+                                        label = "Cuadrícula 5×6",
+                                        selected = settings.columns == 5,
+                                        onClick = { onUpdateSettings { it.copy(columns = 5) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ToggleChip(
+                                        label = "Íconos estándar",
+                                        selected = !settings.largeIcons,
+                                        onClick = { onUpdateSettings { it.copy(largeIcons = false) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ToggleChip(
+                                        label = "Grandes (sin texto)",
+                                        selected = settings.largeIcons,
+                                        onClick = { onUpdateSettings { it.copy(largeIcons = true) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                SettingSwitchRow(
+                                    title = "Mostrar nombres de apps",
+                                    checked = settings.showLabels,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Píldora «Buscar» sobre el Dock",
+                                    checked = settings.showSearchPill,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(showSearchPill = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Bajar notificaciones deslizando a la derecha",
+                                    checked = settings.rightSwipeNotifications,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(rightSwipeNotifications = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Globos rojos de notificación",
+                                    checked = settings.enableBadges,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(enableBadges = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Vibración háptica iOS",
+                                    checked = settings.enableHaptics,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(enableHaptics = it) } }
+                                )
+                            }
+
+                            CustomizeTab.SYSTEM -> {
+                                if (settings.enableBadges && !badgeAccessGranted) {
+                                    ActionPillButton(
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        text = "Activar permiso de globos de notificación",
+                                        accentColor = Color(0xFFFF9F0A),
+                                        onClick = { openNotificationAccessSettings(context) }
+                                    )
+                                }
+
+                                InAppUpdaterCard(context = context)
+
+                                ActionPillButton(
+                                    icon = Icons.Rounded.Home,
+                                    text = "Establecer como launcher predeterminado",
+                                    accentColor = GlassPalette.AccentBlue,
+                                    onClick = onSetDefaultLauncher
+                                )
+                                ActionPillButton(
+                                    icon = Icons.Rounded.RestartAlt,
+                                    text = "Restablecer diseño inicial",
+                                    accentColor = Color(0xFFFF453A),
+                                    onClick = onResetLayout
+                                )
                             }
                         }
                     }
-
-                    // 2. Grid Columns & Icon Size
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ToggleChip(
-                            label = "Cuadrícula 4×6",
-                            selected = settings.columns == 4,
-                            onClick = { onUpdateSettings { it.copy(columns = 4) } },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToggleChip(
-                            label = "Cuadrícula 5×6",
-                            selected = settings.columns == 5,
-                            onClick = { onUpdateSettings { it.copy(columns = 5) } },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ToggleChip(
-                            label = "Íconos estándar",
-                            selected = !settings.largeIcons,
-                            onClick = { onUpdateSettings { it.copy(largeIcons = false) } },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToggleChip(
-                            label = "Grandes (sin texto)",
-                            selected = settings.largeIcons,
-                            onClick = { onUpdateSettings { it.copy(largeIcons = true) } },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    // 3. Liquid Glass Intensity Slider
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            SectionLabel("INTENSIDAD LIQUID GLASS")
-                            Text(
-                                text = "${(settings.glassIntensity * 100).toInt()}%",
-                                color = GlassPalette.AccentCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Slider(
-                            value = settings.glassIntensity,
-                            onValueChange = { v -> onUpdateSettings { it.copy(glassIntensity = v) } },
-                            valueRange = 0.2f..1.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = GlassPalette.AccentCyan,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                            )
-                        )
-                    }
-
-                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
-
-                    // 4. Switches
-                    SettingSwitchRow(
-                        title = "Pack de íconos iOS 26 (Reloj y Calendario vivos)",
-                        checked = settings.useIos26IconPack,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(useIos26IconPack = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Fondo de pantalla iOS 26 integrado",
-                        checked = settings.useBuiltInIosWallpaper,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(useBuiltInIosWallpaper = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Mostrar nombres de apps",
-                        checked = settings.showLabels,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Píldora «Buscar» sobre el Dock",
-                        checked = settings.showSearchPill,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(showSearchPill = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Bajar notificaciones deslizando a la derecha",
-                        checked = settings.rightSwipeNotifications,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(rightSwipeNotifications = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Vibración háptica iOS",
-                        checked = settings.enableHaptics,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(enableHaptics = it) } }
-                    )
-                    SettingSwitchRow(
-                        title = "Globos rojos de notificación",
-                        checked = settings.enableBadges,
-                        onCheckedChange = { onUpdateSettings { s -> s.copy(enableBadges = it) } }
-                    )
-
-                    if (settings.enableBadges && !badgeAccessGranted) {
-                        ActionPillButton(
-                            icon = Icons.Rounded.NotificationsActive,
-                            text = "Activar permiso de globos de notificación",
-                            accentColor = Color(0xFFFF9F0A),
-                            onClick = { openNotificationAccessSettings(context) }
-                        )
-                    }
-
-                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
-
-                    // 5. On-demand 1-Tap GitHub Releases Updater (0% idle battery)
-                    InAppUpdaterCard(context = context)
-
-                    HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
-
-                    // 6. Pixel System Actions
-                    ActionPillButton(
-                        icon = Icons.Rounded.Home,
-                        text = "Establecer como launcher predeterminado",
-                        accentColor = GlassPalette.AccentBlue,
-                        onClick = onSetDefaultLauncher
-                    )
-                    ActionPillButton(
-                        icon = Icons.Rounded.RestartAlt,
-                        text = "Restablecer diseño inicial",
-                        accentColor = Color(0xFFFF453A),
-                        onClick = onResetLayout
-                    )
                 }
             }
         }
