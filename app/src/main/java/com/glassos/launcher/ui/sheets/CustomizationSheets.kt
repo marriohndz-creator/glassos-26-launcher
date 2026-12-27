@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.sheets
 
+import androidx.compose.material.icons.rounded.AutoAwesome
+import com.glassos.launcher.ui.theme.DarkGlassInk
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -103,7 +105,9 @@ fun CustomizeLauncherOverlay(
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onSetDefaultLauncher: () -> Unit,
-    onResetLayout: () -> Unit
+    hasLayoutBackup: Boolean,
+    onTidyHome: () -> Unit,
+    onRestoreHome: () -> Unit
 ) {
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
@@ -138,7 +142,7 @@ fun CustomizeLauncherOverlay(
                     ),
                 shape = RoundedCornerShape(30.dp),
                 intensity = 0.88f,
-                darkBackdrop = true,
+                lightBackdrop = true,
                 elevation = 24.dp
             ) {
                 Column(
@@ -159,13 +163,13 @@ fun CustomizeLauncherOverlay(
                         ) {
                             Text(
                                 text = "Cristal 26",
-                                color = Color.White,
+                                color = DarkGlassInk,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "v${BuildConfig.VERSION_NAME}",
-                                color = GlassPalette.AccentCyan.copy(alpha = 0.85f),
+                                color = GlassPalette.AccentBlue.copy(alpha = 0.85f),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -174,13 +178,13 @@ fun CustomizeLauncherOverlay(
                             modifier = Modifier
                                 .size(30.dp)
                                 .liquidPress(shape = CircleShape, onClick = onDismiss)
-                                .background(Color.White.copy(alpha = 0.14f), CircleShape),
+                                .background(DarkGlassInk.copy(alpha = 0.14f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Cerrar",
-                                tint = Color.White,
+                                tint = DarkGlassInk,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -211,7 +215,7 @@ fun CustomizeLauncherOverlay(
                                         onUpdateSettings { it.copy(iconStyle = IconStyle.entries[idx]) }
                                     },
                                     height = 38.dp,
-                                    accentHighlight = GlassPalette.AccentCyan
+                                    accentHighlight = GlassPalette.AccentBlue
                                 )
 
                                 if (settings.iconStyle == IconStyle.TINTED) {
@@ -232,7 +236,7 @@ fun CustomizeLauncherOverlay(
                                                     .background(Color(argb))
                                                     .border(
                                                         width = if (isSel) 2.2.dp else 0.8.dp,
-                                                        color = if (isSel) Color.White else Color.White.copy(alpha = 0.35f),
+                                                        color = if (isSel) DarkGlassInk else DarkGlassInk.copy(alpha = 0.18f),
                                                         shape = CircleShape
                                                     ),
                                                 contentAlignment = Alignment.Center
@@ -258,7 +262,7 @@ fun CustomizeLauncherOverlay(
                                         SectionLabel("INTENSIDAD DEL CRISTAL")
                                         Text(
                                             text = "${(settings.glassIntensity * 100).toInt()}%",
-                                            color = GlassPalette.AccentCyan,
+                                            color = GlassPalette.AccentBlue,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -319,7 +323,7 @@ fun CustomizeLauncherOverlay(
                                     }
                                 }
 
-                                SectionLabel("FONDO DE PANTALLA Y REFRACCIÓN REAL")
+                                SectionLabel("FONDO")
                                 val wallpaperModeIdx = when {
                                     settings.useCustomWallpaper -> 0
                                     settings.useBuiltInIosWallpaper -> 1
@@ -340,12 +344,12 @@ fun CustomizeLauncherOverlay(
                                         }
                                     },
                                     height = 38.dp,
-                                    accentHighlight = GlassPalette.AccentCyan
+                                    accentHighlight = GlassPalette.AccentBlue
                                 )
                                 ActionPillButton(
                                     icon = Icons.Rounded.Widgets,
-                                    text = "Elegir foto de galería (refracción Snell real)",
-                                    accentColor = GlassPalette.AccentCyan,
+                                    text = "Elegir foto de la galería",
+                                    accentColor = GlassPalette.AccentBlue,
                                     onClick = onPickCustomWallpaper
                                 )
                             }
@@ -374,6 +378,11 @@ fun CustomizeLauncherOverlay(
                                     title = "Mostrar nombres de apps",
                                     checked = settings.showLabels,
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Agregar apps nuevas al inicio",
+                                    checked = settings.newAppsToHome,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(newAppsToHome = it) } }
                                 )
                                 SettingSwitchRow(
                                     title = "Píldora «Buscar» sobre el Dock",
@@ -416,11 +425,19 @@ fun CustomizeLauncherOverlay(
                                     onClick = onSetDefaultLauncher
                                 )
                                 ActionPillButton(
-                                    icon = Icons.Rounded.RestartAlt,
-                                    text = "Restablecer diseño inicial",
-                                    accentColor = Color(0xFFFF453A),
-                                    onClick = onResetLayout
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    text = "Ordenar mi inicio",
+                                    accentColor = GlassPalette.AccentBlue,
+                                    onClick = onTidyHome
                                 )
+                                if (hasLayoutBackup) {
+                                    ActionPillButton(
+                                        icon = Icons.Rounded.RestartAlt,
+                                        text = "Restaurar mi pantalla anterior",
+                                        accentColor = Color(0xFFFF9F0A),
+                                        onClick = onRestoreHome
+                                    )
+                                }
                             }
                         }
                     }
@@ -445,8 +462,8 @@ private fun InAppUpdaterCard(context: Context) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+            .background(DarkGlassInk.copy(alpha = 0.08f))
+            .border(0.8.dp, DarkGlassInk.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -458,13 +475,13 @@ private fun InAppUpdaterCard(context: Context) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Actualización rápida (GitHub)",
-                    color = Color.White,
+                    color = DarkGlassInk,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = statusText,
-                    color = Color.White.copy(alpha = 0.70f),
+                    color = DarkGlassInk.copy(alpha = 0.70f),
                     fontSize = 12.sp
                 )
             }
@@ -473,8 +490,8 @@ private fun InAppUpdaterCard(context: Context) {
         if (downloading) {
             LinearProgressIndicator(
                 progress = { progress },
-                color = GlassPalette.AccentCyan,
-                trackColor = Color.White.copy(alpha = 0.18f),
+                color = GlassPalette.AccentBlue,
+                trackColor = DarkGlassInk.copy(alpha = 0.18f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
@@ -530,7 +547,7 @@ private fun InAppUpdaterCard(context: Context) {
                     checking -> "Buscando actualización…"
                     else -> "Buscar actualización"
                 },
-                accentColor = GlassPalette.AccentCyan,
+                accentColor = GlassPalette.AccentBlue,
                 onClick = {
                     if (checking || downloading) return@ActionPillButton
                     checking = true
@@ -576,7 +593,7 @@ fun WidgetGalleryOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = 0.18f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -597,7 +614,7 @@ fun WidgetGalleryOverlay(
                     ),
                 shape = RoundedCornerShape(34.dp),
                 intensity = 0.85f,
-                darkBackdrop = true,
+                lightBackdrop = true,
                 elevation = 24.dp
             ) {
                 Column(
@@ -616,13 +633,13 @@ fun WidgetGalleryOverlay(
                             Icon(
                                 imageVector = Icons.Rounded.Widgets,
                                 contentDescription = null,
-                                tint = GlassPalette.AccentCyan,
+                                tint = GlassPalette.AccentBlue,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Widgets 2026",
-                                color = Color.White,
+                                color = DarkGlassInk,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -630,14 +647,14 @@ fun WidgetGalleryOverlay(
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
-                                .background(Color.White.copy(alpha = 0.16f), CircleShape)
+                                .background(DarkGlassInk.copy(alpha = 0.16f), CircleShape)
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Cerrar",
-                                tint = Color.White,
+                                tint = DarkGlassInk,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -653,7 +670,7 @@ fun WidgetGalleryOverlay(
 
                     Text(
                         text = "Widgets integrados estilo iOS 26 (0% gasto en reposo):",
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = DarkGlassInk.copy(alpha = 0.65f),
                         fontSize = 12.sp
                     )
 
@@ -664,21 +681,21 @@ fun WidgetGalleryOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(0.7.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                                    .background(DarkGlassInk.copy(alpha = 0.08f))
+                                    .border(0.7.dp, DarkGlassInk.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
                                     .padding(14.dp)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Column {
                                         Text(
                                             text = type.displayName,
-                                            color = Color.White,
+                                            color = DarkGlassInk,
                                             fontSize = 15.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = type.subtitle,
-                                            color = Color.White.copy(alpha = 0.65f),
+                                            color = DarkGlassInk.copy(alpha = 0.65f),
                                             fontSize = 12.sp
                                         )
                                     }
@@ -723,7 +740,7 @@ fun FolderPickerOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.18f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -743,7 +760,7 @@ fun FolderPickerOverlay(
                         ),
                     shape = RoundedCornerShape(30.dp),
                     intensity = 0.85f,
-                    darkBackdrop = true,
+                    lightBackdrop = true,
                     elevation = 22.dp
                 ) {
                     Column(
@@ -754,7 +771,7 @@ fun FolderPickerOverlay(
                     ) {
                         Text(
                             text = "Mover a carpeta",
-                            color = Color.White,
+                            color = DarkGlassInk,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -764,14 +781,14 @@ fun FolderPickerOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .background(DarkGlassInk.copy(alpha = 0.12f))
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CreateNewFolder,
                                 contentDescription = null,
-                                tint = GlassPalette.AccentCyan,
+                                tint = GlassPalette.AccentBlue,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -779,7 +796,7 @@ fun FolderPickerOverlay(
                                 if (newName.isEmpty()) {
                                     Text(
                                         text = "Nombre de nueva carpeta…",
-                                        color = Color.White.copy(alpha = 0.50f),
+                                        color = DarkGlassInk.copy(alpha = 0.50f),
                                         fontSize = 14.5.sp
                                     )
                                 }
@@ -787,8 +804,8 @@ fun FolderPickerOverlay(
                                     value = newName,
                                     onValueChange = { newName = it.take(22) },
                                     singleLine = true,
-                                    cursorBrush = SolidColor(GlassPalette.AccentCyan),
-                                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(GlassPalette.AccentBlue),
+                                    textStyle = TextStyle(color = DarkGlassInk, fontSize = 15.sp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -817,7 +834,7 @@ fun FolderPickerOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .background(DarkGlassInk.copy(alpha = 0.08f))
                                         .clickable { onSelectFolder(folder.id, null) }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -825,13 +842,13 @@ fun FolderPickerOverlay(
                                     Icon(
                                         imageVector = Icons.Rounded.Folder,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.85f),
+                                        tint = DarkGlassInk.copy(alpha = 0.85f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
                                         text = "${folder.name} (${folder.appKeys.size})",
-                                        color = Color.White,
+                                        color = DarkGlassInk,
                                         fontSize = 15.sp
                                     )
                                 }
@@ -864,7 +881,7 @@ fun NoteEditorOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .background(Color.Black.copy(alpha = 0.18f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -884,7 +901,7 @@ fun NoteEditorOverlay(
                         ),
                     shape = RoundedCornerShape(30.dp),
                     intensity = 0.85f,
-                    darkBackdrop = true,
+                    lightBackdrop = true,
                     elevation = 22.dp
                 ) {
                     Column(
@@ -895,7 +912,7 @@ fun NoteEditorOverlay(
                     ) {
                         Text(
                             text = "Editar nota rápida",
-                            color = Color.White,
+                            color = DarkGlassInk,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -904,7 +921,7 @@ fun NoteEditorOverlay(
                                 .fillMaxWidth()
                                 .heightIn(min = 100.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
+                                .background(DarkGlassInk.copy(alpha = 0.10f))
                                 .padding(14.dp)
                         ) {
                             BasicTextField(
@@ -912,7 +929,7 @@ fun NoteEditorOverlay(
                                 onValueChange = { text = it.take(220) },
                                 cursorBrush = SolidColor(Color(0xFFFF9F0A)),
                                 textStyle = TextStyle(
-                                    color = Color.White,
+                                    color = DarkGlassInk,
                                     fontSize = 15.sp,
                                     lineHeight = 20.sp
                                 ),
@@ -925,7 +942,7 @@ fun NoteEditorOverlay(
                         ) {
                             Text(
                                 text = "Cancelar",
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = DarkGlassInk.copy(alpha = 0.72f),
                                 fontSize = 14.5.sp,
                                 modifier = Modifier
                                     .clickable(onClick = onDismiss)
@@ -958,7 +975,7 @@ fun NoteEditorOverlay(
 private fun SectionLabel(text: String) {
     Text(
         text = text,
-        color = Color.White.copy(alpha = 0.58f),
+        color = DarkGlassInk.copy(alpha = 0.62f),
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.9.sp
@@ -978,12 +995,12 @@ private fun ToggleChip(
             .liquidPress(shape = shape, onClick = onClick)
             .clip(shape)
             .background(
-                if (selected) GlassPalette.AccentBlue.copy(alpha = 0.38f)
-                else Color.White.copy(alpha = 0.09f)
+                if (selected) GlassPalette.AccentBlue.copy(alpha = 0.16f)
+                else DarkGlassInk.copy(alpha = 0.09f)
             )
             .border(
                 width = if (selected) 1.2.dp else 0.7.dp,
-                color = if (selected) GlassPalette.AccentCyan else Color.White.copy(alpha = 0.16f),
+                color = if (selected) GlassPalette.AccentBlue else DarkGlassInk.copy(alpha = 0.16f),
                 shape = shape
             )
             .padding(vertical = 10.dp),
@@ -991,7 +1008,7 @@ private fun ToggleChip(
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = DarkGlassInk,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
@@ -1013,7 +1030,7 @@ private fun SettingSwitchRow(
     ) {
         Text(
             text = title,
-            color = Color.White.copy(alpha = 0.92f),
+            color = DarkGlassInk.copy(alpha = 0.92f),
             fontSize = 14.5.sp,
             modifier = Modifier
                 .weight(1f)
@@ -1039,22 +1056,21 @@ private fun ActionPillButton(
             .fillMaxWidth()
             .liquidPress(shape = shape, onClick = onClick)
             .clip(shape)
-            .background(accentColor.copy(alpha = 0.24f))
-            .border(0.9.dp, accentColor.copy(alpha = 0.55f), shape)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .background(accentColor.copy(alpha = 0.15f))
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = DarkGlassInk,
             modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = text,
-            color = Color.White,
+            color = DarkGlassInk,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
         )
@@ -1072,8 +1088,8 @@ private fun AddWidgetSizeButton(
         modifier = modifier
             .liquidPress(shape = shape, onClick = onClick)
             .clip(shape)
-            .background(GlassPalette.AccentBlue.copy(alpha = 0.34f))
-            .border(0.8.dp, GlassPalette.AccentCyan.copy(alpha = 0.55f), shape)
+            .background(GlassPalette.AccentBlue.copy(alpha = 0.14f))
+            .border(0.8.dp, GlassPalette.AccentBlue.copy(alpha = 0.55f), shape)
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -1081,13 +1097,13 @@ private fun AddWidgetSizeButton(
         Icon(
             imageVector = Icons.Rounded.Add,
             contentDescription = null,
-            tint = Color.White,
+            tint = DarkGlassInk,
             modifier = Modifier.size(16.dp)
         )
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label.removePrefix("+ "),
-            color = Color.White,
+            color = DarkGlassInk,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold
         )

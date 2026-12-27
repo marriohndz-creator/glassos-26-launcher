@@ -1,5 +1,8 @@
 package com.glassos.launcher.data
 
+import android.provider.MediaStore
+import android.provider.Telephony
+import android.content.pm.PackageManager
 import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
@@ -42,11 +45,39 @@ class AppRepository(private val context: Context) {
                     activityName = cls,
                     label = label,
                     category = categorize(info, pkg, label),
-                    isSystemApp = isSystem
+                    isSystemApp = isSystem,
+                    installedAt = info.firstInstallTime
                 )
             }
             .sortedBy { it.label.lowercase() }
             .toList()
+    }
+
+    /** Default phone, SMS, browser and camera packages, in Dock order (null where there is none). */
+    suspend fun preferredDockPackages(): List<String?> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        fun handler(intent: Intent): String? = runCatching {
+            pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        }.getOrNull()
+        listOf(
+            handler(Intent(Intent.ACTION_DIAL)),
+            runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull(),
+            handler(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)),
+            handler(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+        )
+    }
+
+    /**
+     * Packages missing from the launcher list that are in fact still installed and launchable: the list can
+     * be briefly incomplete while an app updates, and that must never cost the user their layout.
+     */
+    suspend fun stillLaunchable(packages: Set<String>): Set<String> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        packages.filterTo(HashSet()) { pkg ->
+            runCatching {
+                pm.getApplicationInfo(pkg, 0).enabled && pm.getLaunchIntentForPackage(pkg) != null
+            }.getOrDefault(false)
+        }
     }
 
     /**

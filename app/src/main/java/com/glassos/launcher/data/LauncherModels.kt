@@ -24,7 +24,8 @@ data class AppInfo(
     val activityName: String,
     val label: String,
     val category: AppCategory,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val installedAt: Long = 0L
 )
 
 @Immutable
@@ -106,10 +107,12 @@ data class LauncherSettings(
     val enableHaptics: Boolean = true,
     val useIos26IconPack: Boolean = false,
     val iconPackPackage: String? = null,
-    val useBuiltInIosWallpaper: Boolean = false,
+    val useBuiltInIosWallpaper: Boolean = true,
     val useCustomWallpaper: Boolean = false,
     val customWallpaperVersion: Int = 0,
-    val rightSwipeNotifications: Boolean = true
+    val rightSwipeNotifications: Boolean = true,
+    /** Off: newly installed apps only appear in the App Library, so Home stays the way the user left it. */
+    val newAppsToHome: Boolean = false
 )
 
 @Serializable
@@ -121,5 +124,7 @@ data class PersistedLayout(
     val hiddenFromHomeKeys: List<String> = emptyList(),
     val recentLaunchedKeys: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
-    val settings: LauncherSettings = LauncherSettings()
+    val settings: LauncherSettings = LauncherSettings(),
+    /** 0 = saved before the tidy Home (v1.0.20). See LayoutStore.loadOrCreateDefault. */
+    val layoutVersion: Int = 0
 )

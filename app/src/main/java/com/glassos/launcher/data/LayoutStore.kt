@@ -1,5 +1,7 @@
 package com.glassos.launcher.data
 
+import kotlinx.coroutines.delay
+import androidx.datastore.preferences.core.Preferences
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -20,21 +22,71 @@ class LayoutStore(private val context: Context) {
         prettyPrint = false
     }
 
-    suspend fun loadOrCreateDefault(installedApps: List<AppInfo>): PersistedLayout {
-        val raw = runCatching {
-            context.layoutDataStore.data.first()[layoutKey]
-        }.getOrNull()
+    private val backupKey = stringPreferencesKey("persisted_layout_backup_json")
 
-        if (!raw.isNullOrBlank()) {
-            val decoded = runCatching { json.decodeFromString<PersistedLayout>(raw) }.getOrNull()
-            if (decoded != null && (decoded.pages.isNotEmpty() || decoded.dockAppKeys.isNotEmpty())) {
-                return reconcileWithInstalledApps(decoded, installedApps)
+    private suspend fun read(key: Preferences.Key<String>): PersistedLayout? {
+        var raw: String? = null
+        for (attempt in 0..2) {
+            val result = runCatching { context.layoutDataStore.data.first()[key] }
+            if (result.isSuccess) {
+                raw = result.getOrNull()
+                break
             }
+            delay(200)
         }
-        val created = buildInitialPixelIosLayout(installedApps)
+        if (raw.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString<PersistedLayout>(raw) }.getOrNull()
+    }
+
+    /** [installedApps] must not be empty: the caller waits until the system can list them. */
+    suspend fun loadOrCreateDefault(
+        installedApps: List<AppInfo>,
+        dockPackages: List<String?>,
+        stillLaunchable: suspend (Set<String>) -> Set<String>
+    ): PersistedLayout {
+        val decoded = read(layoutKey)
+        if (decoded != null && (decoded.pages.isNotEmpty() || decoded.dockAppKeys.isNotEmpty())) {
+            if (decoded.layoutVersion < LAYOUT_VERSION) {
+                // One-time move to the tidy Home. The previous screen is kept and can be restored in Settings.
+                saveBackup(decoded)
+                val s = decoded.settings
+                val tidy = tidyHome(
+                    decoded.copy(settings = s.copy(useBuiltInIosWallpaper = !s.useCustomWallpaper)),
+                    installedApps,
+                    dockPackages
+                )
+                save(tidy)
+                return tidy
+            }
+            val keep = stillLaunchable(missingPackages(decoded, installedApps))
+            return reconcileWithInstalledApps(decoded, installedApps, dockPackages, keep)
+        }
+        val created = tidyHome(PersistedLayout(), installedApps, dockPackages)
         save(created)
         return created
     }
+
+    suspend fun saveBackup(layout: PersistedLayout) {
+        runCatching {
+            val encoded = json.encodeToString(layout)
+            context.layoutDataStore.edit { prefs -> prefs[backupKey] = encoded }
+        }
+    }
+
+    suspend fun loadBackup(): PersistedLayout? = read(backupKey)
+
+    fun missingPackages(layout: PersistedLayout, installedApps: List<AppInfo>): Set<String> {
+        val valid = installedApps.mapTo(HashSet()) { it.key }
+        return placedKeys(layout).filter { it !in valid }.mapTo(HashSet()) { it.substringBefore('/') }
+    }
+
+    private fun placedKeys(layout: PersistedLayout): List<String> =
+        layout.dockAppKeys + layout.pages.flatten().flatMap { item ->
+            when (item) {
+                is HomeItem.AppSlot -> listOf(item.appKey)
+                is HomeItem.FolderSlot -> item.appKeys
+            }
+        }
 
     suspend fun save(layout: PersistedLayout) {
         runCatching {
@@ -110,16 +162,51 @@ class LayoutStore(private val context: Context) {
 
         // Remove empty trailing pages (keep page 0 always and keep pages that host widgets)
         val widgetPages = layout.widgets.map { it.pageIndex }.toSet()
-        val compacted: List<List<HomeItem>> = mutablePages.filterIndexed { pageIdx, items ->
-            pageIdx == 0 || items.isNotEmpty() || pageIdx in widgetPages
-        }.map { it.toList() }
-        return layout.copy(pages = compacted.ifEmpty { listOf(emptyList()) })
+        val keptIndices = mutablePages.indices.filter { pageIdx ->
+            pageIdx == 0 || mutablePages[pageIdx].isNotEmpty() || pageIdx in widgetPages
+        }
+        // Widgets move with their page when an empty page before them disappears
+        return layout.copy(
+            pages = keptIndices.map { mutablePages[it].toList() },
+            widgets = layout.widgets.map { w ->
+                val newIndex = keptIndices.indexOf(w.pageIndex)
+                if (newIndex < 0 || newIndex == w.pageIndex) w else w.copy(pageIndex = newIndex)
+            }
+        )
     }
 
-    fun reconcileWithInstalledApps(layout: PersistedLayout, installedApps: List<AppInfo>): PersistedLayout {
-        val validKeys = installedApps.map { it.key }.toSet()
+    /**
+     * Removes uninstalled apps and nothing else. Apps in [keepPackages] stay even if the system list misses
+     * them, and an app whose launcher activity was renamed (e.g. an alternate icon) keeps its place.
+     */
+    fun reconcileWithInstalledApps(
+        saved: PersistedLayout,
+        installedApps: List<AppInfo>,
+        dockPackages: List<String?>,
+        keepPackages: Set<String> = emptySet(),
+        newlyInstalled: Set<String> = emptySet()
+    ): PersistedLayout {
+        if (installedApps.isEmpty()) return saved
+        val listed = installedApps.mapTo(HashSet()) { it.key }
+        val byPackage = installedApps.groupBy { it.packageName }
+        fun current(key: String): String =
+            if (key in listed) key else byPackage[key.substringBefore('/')]?.firstOrNull()?.key ?: key
+        val layout = saved.copy(
+            dockAppKeys = saved.dockAppKeys.map(::current).distinct(),
+            pages = saved.pages.map { page ->
+                page.map { item ->
+                    when (item) {
+                        is HomeItem.AppSlot -> item.copy(appKey = current(item.appKey))
+                        is HomeItem.FolderSlot -> item.copy(appKeys = item.appKeys.map(::current).distinct())
+                    }
+                }
+            }
+        )
+        val validKeys = listed + placedKeys(layout).filter { it.substringBefore('/') in keepPackages }
 
+        // Home is never left without a Dock
         val cleanedDock = layout.dockAppKeys.filter { it in validKeys }.take(4)
+            .ifEmpty { fillDock(emptyList(), installedApps, dockPackages) }
         val cleanedHidden = layout.hiddenFromHomeKeys.filter { it in validKeys && it !in cleanedDock }.distinct()
         val usedKeys = LinkedHashSet<String>(cleanedDock).apply { addAll(cleanedHidden) }
 
@@ -143,8 +230,10 @@ class LayoutStore(private val context: Context) {
             }
         }.toMutableList()
 
-        // Append newly installed apps cleanly to the last page (respecting widget-aware capacity)
-        val newApps = installedApps.filter { it.key !in usedKeys }
+        // Everything is always in the App Library; Home only grows if the user asked for it
+        val newApps = if (layout.settings.newAppsToHome) {
+            installedApps.filter { it.key in newlyInstalled && it.key !in usedKeys }
+        } else emptyList()
         if (newApps.isNotEmpty()) {
             if (cleanedPages.isEmpty()) cleanedPages.add(emptyList())
             val lastIdx = cleanedPages.lastIndex
@@ -164,73 +253,112 @@ class LayoutStore(private val context: Context) {
         return reflowPages(base)
     }
 
-    fun buildInitialPixelIosLayout(installedApps: List<AppInfo>): PersistedLayout {
-        val dockPriorities = listOf(
-            listOf("dialer", "phone", "contacts"),
+    private fun fillDock(
+        current: List<String>,
+        apps: List<AppInfo>,
+        dockPackages: List<String?>
+    ): List<String> {
+        val fallbacks = listOf(
+            listOf("dialer", "phone"),
             listOf("messaging", "whatsapp", "messages"),
             listOf("chrome", "firefox", "browser"),
-            listOf("camera", "googlecamera", "photos")
+            listOf("camera")
         )
-        val dockKeys = mutableListOf<String>()
-        for (patterns in dockPriorities) {
-            val found = installedApps.firstOrNull { app ->
-                app.key !in dockKeys && patterns.any { p -> app.packageName.lowercase().contains(p) }
-            }
-            if (found != null) dockKeys.add(found.key)
+        val dock = current.toMutableList()
+        fallbacks.forEachIndexed { i, patterns ->
+            if (dock.size >= 4) return@forEachIndexed
+            val match = apps.firstOrNull { it.packageName == dockPackages.getOrNull(i) }
+                ?: patterns.firstNotNullOfOrNull { p ->
+                    apps.firstOrNull { it.packageName.lowercase().contains(p) }
+                }
+            if (match != null && match.key !in dock) dock.add(match.key)
         }
-        if (dockKeys.size < 4) {
-            for (app in installedApps) {
-                if (dockKeys.size >= 4) break
-                if (app.key !in dockKeys) dockKeys.add(app.key)
-            }
+        for (app in apps) {
+            if (dock.size >= 4) break
+            if (app.key !in dock) dock.add(app.key)
         }
+        return dock
+    }
 
-        val dockSet = dockKeys.toSet()
-        val remaining = installedApps.filter { it.key !in dockSet }
+    /**
+     * One calm Home page: widgets, the apps actually used and a couple of folders. The rest lives in the
+     * App Library. Keeps the user's Dock, folders, widgets and settings.
+     */
+    fun tidyHome(
+        current: PersistedLayout,
+        apps: List<AppInfo>,
+        dockPackages: List<String?>
+    ): PersistedLayout {
+        val byKey = apps.associateBy { it.key }
+        val dock = fillDock(current.dockAppKeys.filter { it in byKey }.take(4), apps, dockPackages)
+        val used = dock.toMutableSet()
 
-        val essentialPatterns = listOf(
-            "photos", "calendar", "maps", "clock", "deskclock",
-            "youtube", "spotify", "gm", "whatsapp", "instagram",
-            "vending", "settings", "keep", "calculator", "files", "weather"
-        )
-        val page0Candidates = mutableListOf<AppInfo>()
-        for (pattern in essentialPatterns) {
-            val match = remaining.firstOrNull { app ->
-                app !in page0Candidates && app.packageName.lowercase().contains(pattern)
-            }
-            if (match != null) page0Candidates.add(match)
-            if (page0Candidates.size >= 16) break
-        }
-        val rest = remaining.filter { it !in page0Candidates }
-
-        // Page 0 has 1 Smart Stack widget -> 16 apps fit cleanly in 4 rows below it
-        val page0Apps = (page0Candidates + rest.take((16 - page0Candidates.size).coerceAtLeast(0)))
-        val afterPage0 = rest.drop((16 - page0Candidates.size).coerceAtLeast(0))
-
-        val pages = mutableListOf<List<HomeItem>>()
-        pages.add(page0Apps.map { HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it.key) })
-
-        // Subsequent pages have 0 widgets -> 24 apps fit comfortably in 4x6 iOS grid
-        afterPage0.chunked(24).forEach { chunk ->
-            pages.add(chunk.map { HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it.key) })
+        val ownFolders = current.pages.flatten().filterIsInstance<HomeItem.FolderSlot>().mapNotNull { folder ->
+            val children = folder.appKeys.filter { it in byKey && it !in used }
+            used.addAll(children)
+            if (children.isEmpty()) null else folder.copy(appKeys = children)
         }
 
-        val defaultWidgets = listOf(
-            HomeWidgetItem(
-                id = "widget_smart_stack_default",
-                type = BuiltInWidgetType.SMART_STACK,
-                size = WidgetSize.MEDIUM_4X2,
-                pageIndex = 0
+        val essentials = listOf(
+            "photos", "calendar", "maps", "whatsapp", "gm", "deskclock", "clock",
+            "youtube", "spotify", "instagram", "keep", "settings", "calculator", "vending"
+        ).mapNotNull { p -> apps.firstOrNull { it.packageName.lowercase().contains(p) }?.key }
+        val appCount = (8 - ownFolders.size.coerceAtLeast(2)).coerceAtLeast(4)
+        val homeApps = (current.recentLaunchedKeys.filter { it in byKey } + essentials)
+            .distinct()
+            .filter { it !in used }
+            .take(appCount)
+        used.addAll(homeApps)
+
+        val folders: List<HomeItem> = ownFolders.ifEmpty {
+            val names = listOf(
+                AppCategory.SOCIAL to "Social",
+                AppCategory.PRODUCTIVITY to "Trabajo",
+                AppCategory.ENTERTAINMENT to "Ocio",
+                AppCategory.SHOPPING to "Compras",
+                AppCategory.UTILITIES to "Utilidades",
+                AppCategory.CREATIVITY to "Fotos"
+            )
+            names.mapNotNull { (category, name) ->
+                val children = apps.filter { it.category == category && it.key !in used }.take(9).map { it.key }
+                if (children.size < 2) null
+                else HomeItem.FolderSlot(id = UUID.randomUUID().toString(), name = name, appKeys = children)
+            }.take(2)
+        }
+
+        val slots: List<HomeItem> = homeApps.map {
+            HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it)
+        }
+        val firstRow = current.settings.columns.coerceIn(4, 5)
+        val home = slots.take(firstRow) + folders + slots.drop(firstRow)
+
+        // The stock single weather card becomes weather + calendar; anything the user added stays
+        val onlyStock = current.widgets.isEmpty() ||
+            current.widgets.singleOrNull()?.id == "widget_smart_stack_default"
+        val widgets = if (onlyStock) {
+            listOf(
+                HomeWidgetItem("widget_weather_home", BuiltInWidgetType.SMART_STACK, WidgetSize.SMALL_2X2, 0),
+                HomeWidgetItem("widget_calendar_home", BuiltInWidgetType.CALENDAR, WidgetSize.SMALL_2X2, 0)
+            )
+        } else {
+            val order = (listOf(0) + current.widgets.map { it.pageIndex }.sorted()).distinct()
+            current.widgets.map { it.copy(pageIndex = order.indexOf(it.pageIndex)) }
+        }
+        val pageCount = (widgets.maxOfOrNull { it.pageIndex } ?: 0) + 1
+
+        return reflowPages(
+            current.copy(
+                pages = List(pageCount) { if (it == 0) home else emptyList() },
+                dockAppKeys = dock,
+                widgets = widgets,
+                hiddenFromHomeKeys = emptyList(),
+                recentLaunchedKeys = current.recentLaunchedKeys.filter { it in byKey }.ifEmpty { homeApps.take(4) },
+                layoutVersion = LAYOUT_VERSION
             )
         )
+    }
 
-        return PersistedLayout(
-            pages = pages,
-            dockAppKeys = dockKeys,
-            widgets = defaultWidgets,
-            hiddenFromHomeKeys = emptyList(),
-            recentLaunchedKeys = page0Apps.take(4).map { it.key },
-            settings = LauncherSettings()
-        )
+    companion object {
+        const val LAYOUT_VERSION = 1
     }
 }

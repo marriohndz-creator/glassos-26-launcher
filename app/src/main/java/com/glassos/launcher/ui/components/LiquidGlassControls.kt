@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.theme.LocalGlassInk
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -72,6 +73,7 @@ fun LiquidGlassSegmented(
     accentHighlight: Color = Color.White
 ) {
     if (options.isEmpty()) return
+    val ink = LocalGlassInk.current
     val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -105,13 +107,13 @@ fun LiquidGlassSegmented(
                 scaleY = barSwell.value
             }
             .clip(trackShape)
-            .background(Color.White.copy(alpha = 0.09f))
+            .background(ink.copy(alpha = 0.09f))
             .border(
                 width = 0.6.dp,
                 brush = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.26f),
-                    0.5f to Color.White.copy(alpha = 0.07f),
-                    1f to Color.White.copy(alpha = 0.18f)
+                    0f to ink.copy(alpha = 0.10f),
+                    0.5f to ink.copy(alpha = 0.05f),
+                    1f to ink.copy(alpha = 0.08f)
                 ),
                 shape = trackShape
             )
@@ -223,7 +225,7 @@ fun LiquidGlassSegmented(
                 ) {
                     Text(
                         text = label,
-                        color = Color.White.copy(alpha = 0.62f + proximity * 0.38f),
+                        color = ink.copy(alpha = 0.62f + proximity * 0.38f),
                         fontSize = 12.5.sp,
                         fontWeight = if (proximity > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
@@ -273,7 +275,7 @@ fun LiquidGlassSwitch(
     }
 
     val trackColor by animateColorAsState(
-        targetValue = if (progress.value > 0.5f) tint else Color.White.copy(alpha = 0.22f),
+        targetValue = if (progress.value > 0.5f) tint else LocalGlassInk.current.copy(alpha = 0.18f),
         animationSpec = tween(180),
         label = "glassSwitchTrack"
     )
@@ -451,7 +453,7 @@ fun LiquidGlassSlider(
                 .fillMaxWidth()
                 .height(trackHeight)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.20f))
+                .background(LocalGlassInk.current.copy(alpha = 0.14f))
         ) {
             Box(
                 modifier = Modifier

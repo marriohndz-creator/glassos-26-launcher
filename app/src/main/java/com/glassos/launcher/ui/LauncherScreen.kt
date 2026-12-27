@@ -481,7 +481,7 @@ fun LauncherScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .graphicsLayer {
-                            alpha = depth()
+                            alpha = maxOf(depth(), dockHidden())
                             compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                         .then(parallaxModifier)
@@ -773,6 +773,9 @@ fun LauncherScreen(
                             AppLibraryPage(
                                 categorizedApps = state.categorizedApps,
                                 allApps = state.allApps,
+                                suggestedApps = remember(state.layout.recentLaunchedKeys, state.appsByKey) {
+                                    state.layout.recentLaunchedKeys.mapNotNull { state.appsByKey[it] }.take(4)
+                                },
                                 iconCache = viewModel.iconCache,
                                 iconStyle = settings.iconStyle,
                                 tintColor = tintColor,
@@ -1026,7 +1029,9 @@ fun LauncherScreen(
                     viewModel.setSettingsOpen(false)
                     onRequestDefaultLauncher()
                 },
-                onResetLayout = { viewModel.resetLayoutToDefault() }
+                hasLayoutBackup = state.hasLayoutBackup,
+                onTidyHome = { viewModel.tidyHome() },
+                onRestoreHome = { viewModel.restorePreviousHome() }
             )
 
             // --- OVERLAY 6: WIDGET GALLERY ---

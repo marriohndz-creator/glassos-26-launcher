@@ -82,6 +82,10 @@ enum class LiquidGlassKind {
  */
 private val LocalInsideGlass = staticCompositionLocalOf { false }
 
+/** Text and icon colour for content on glass: white, or near-black inside a light menu or panel. */
+val LocalGlassInk = staticCompositionLocalOf { Color.White }
+val DarkGlassInk = Color(0xFF12141C)
+
 /**
  * Tuned spring curves matching authentic iOS 26 Liquid Glass physics (calibrated for 120Hz Pixel):
  * Converts Apple (response, dampingFraction) -> Compose (stiffness = (2pi/response)^2, dampingRatio).
@@ -392,6 +396,7 @@ fun Modifier.liquidGlass(
     intensity: Float = 0.58f,
     tint: Color = Color.White,
     darkBackdrop: Boolean = false,
+    lightBackdrop: Boolean = false,
     elevation: Dp = 0.dp,
     bezelScale: Float = 1f,
     kind: LiquidGlassKind = LiquidGlassKind.SURFACE
@@ -415,18 +420,22 @@ fun Modifier.liquidGlass(
         } else null
     }
 
+    val onLight = isNested && LocalGlassInk.current != Color.White
     val veil = when {
-        darkBackdrop -> Color(0xFF14161C).copy(
+        // Light menus and panels: dark text on a bright pane that still picks up the wallpaper colours
+        lightBackdrop -> Color.White.copy(alpha = if (samplesWallpaper) 0.70f + amount * 0.08f else 0.94f)
+        darkBackdrop -> Color(0xFF101A2E).copy(
             // Nothing can blur the icons behind a translucent sheet, so it must be nearly solid to be read
-            alpha = if (samplesWallpaper) 0.40f + amount * 0.26f else if (isNested) 0.60f else 0.93f
+            alpha = if (samplesWallpaper) 0.30f + amount * 0.18f else if (isNested) 0.60f else 0.93f
         )
-        // Over the system wallpaper we cannot tell bright from dark areas: a mid grey lifts dark ones and
-        // tones down bright ones, so white labels stay legible on both
-        !samplesWallpaper && !isNested -> Color(0xFF6C707C).copy(alpha = 0.28f + amount * 0.20f)
+        onLight -> Color.White.copy(alpha = 0.94f)
+        // Over the system wallpaper: a light blue-tinted film, never a grey one
+        !samplesWallpaper && !isNested -> Color(0xFF6E93D6).copy(alpha = 0.14f + amount * 0.12f)
         else -> lerp(Color.White, tint, 0.20f).copy(
-            alpha = if (samplesWallpaper) 0.03f + amount * 0.11f else 0.08f + amount * 0.14f
+            alpha = if (samplesWallpaper) 0.03f + amount * 0.08f else 0.08f + amount * 0.14f
         )
     }
+    val solidBody = darkBackdrop || lightBackdrop
 
     this
         .onGloballyPositioned { coords ->
@@ -436,7 +445,7 @@ fun Modifier.liquidGlass(
         }
         .then(
             // Neutral depth only. Translucent glass casts none: it would show through its own body.
-            if (elevation > 0.dp && samplesWallpaper) {
+            if (elevation > 0.dp && (samplesWallpaper || lightBackdrop || onLight)) {
                 Modifier.shadow(
                     elevation = elevation,
                     shape = shape,
@@ -451,10 +460,10 @@ fun Modifier.liquidGlass(
             val glassSize = Size(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             val minDim = minOf(glassSize.width, glassSize.height)
             val corner = resolveCorner(shape, glassSize, this)
-            val bezel = (minDim * 0.26f).coerceIn(5f * density, 15f * density)
+            val bezel = (minDim * 0.26f).coerceIn(5f * density, 17f * density)
                 .times(bezelScale.coerceIn(0.8f, 1.3f))
                 .coerceIn(1f, (minDim * 0.5f).coerceAtLeast(1f))
-            val rim = if (darkBackdrop) 0.55f else if (isLens) 1f else 0.9f
+            val rim = if (onLight) 0.3f else if (solidBody) 0.6f else 1f
             val map = FloatArray(4)
 
             // Every uniform is set once here, so a mismatch falls back now and never during draw
@@ -468,17 +477,17 @@ fun Modifier.liquidGlass(
                             agsl.setInputShader("uFrost", pack.frostShader)
                             agsl.setFloatUniform("uClearDim", pack.clearWidth, pack.clearHeight)
                             agsl.setFloatUniform("uFrostDim", pack.frostWidth, pack.frostHeight)
-                            agsl.setFloatUniform("uBend", bezel * 0.95f)
-                            agsl.setFloatUniform("uDispersion", if (darkBackdrop) 0f else 0.05f)
+                            agsl.setFloatUniform("uBend", bezel * 1.12f)
+                            agsl.setFloatUniform("uDispersion", if (solidBody) 0f else 0.06f)
                             agsl.setFloatUniform(
                                 "uFrostMix",
                                 when {
-                                    darkBackdrop -> 1f
+                                    solidBody -> 1f
                                     isLens -> 0.20f + amount * 0.45f
-                                    else -> 0.50f + amount * 0.48f
+                                    else -> 0.15f + amount * 0.55f
                                 }
                             )
-                            agsl.setFloatUniform("uDark", if (darkBackdrop) 1f else 0f)
+                            agsl.setFloatUniform("uDark", if (solidBody) 1f else 0f)
                             agsl.setGlassPlacement(
                                 GlassPlacement(Offset.Zero, Offset(1f, 0f), Offset(0f, 1f), 1f, 1f),
                                 map
@@ -685,6 +694,7 @@ fun LiquidGlassSurface(
     intensity: Float = 0.58f,
     tint: Color = Color.White,
     darkBackdrop: Boolean = false,
+    lightBackdrop: Boolean = false,
     elevation: Dp = 0.dp,
     bezelScale: Float = 1f,
     kind: LiquidGlassKind = LiquidGlassKind.SURFACE,
@@ -696,13 +706,17 @@ fun LiquidGlassSurface(
             intensity = intensity,
             tint = tint,
             darkBackdrop = darkBackdrop,
+            lightBackdrop = lightBackdrop,
             elevation = elevation,
             bezelScale = bezelScale,
             kind = kind
         )
     ) {
         val scope = this
-        CompositionLocalProvider(LocalInsideGlass provides true) {
+        CompositionLocalProvider(
+            LocalInsideGlass provides true,
+            LocalGlassInk provides if (lightBackdrop) DarkGlassInk else LocalGlassInk.current
+        ) {
             scope.content()
         }
     }
