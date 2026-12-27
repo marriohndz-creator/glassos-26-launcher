@@ -371,6 +371,13 @@ fun LauncherScreen(
     }
 
     val opticalMotion = rememberLiveOpticalMotion()
+    opticalMotion.wallpaperShiftProvider = {
+        val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+        val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
+            .coerceIn(0f, 1f)
+        -(frac - 0.5f) * 60f
+    }
+    opticalMotion.wallpaperScale = 1.12f
 
     CompositionLocalProvider(
         LocalWallpaperEnv provides wallpaperEnv,
@@ -389,10 +396,7 @@ fun LauncherScreen(
             val parallaxModifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
-                    val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
-                        .coerceIn(0f, 1f)
-                    val shiftPx = -(frac - 0.5f) * 60f
+                    val shiftPx = opticalMotion.wallpaperShiftProvider()
                     scaleX = 1.12f
                     scaleY = 1.12f
                     translationX = shiftPx
@@ -420,13 +424,6 @@ fun LauncherScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // Sync live horizontal parallax into AGSL shader in Draw phase (ZERO recompositions!)
-                        val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
-                        val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
-                            .coerceIn(0f, 1f)
-                        opticalMotion.wallpaperShiftPx.floatValue = -(frac - 0.5f) * 60f
-                        opticalMotion.wallpaperScale.floatValue = 1.12f
-
                         val combinedScale = overlayHomeScale * springboardReturnScale.value
                         scaleX = combinedScale
                         scaleY = combinedScale
