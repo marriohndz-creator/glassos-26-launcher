@@ -3,7 +3,7 @@ on:
   push:
     branches: [prueba-emulador]
 permissions:
-  contents: read
+  contents: write
 jobs:
   emu:
     runs-on: ubuntu-latest
@@ -32,5 +32,11 @@ jobs:
             python3 ci/t.py old.apk viejo
             python3 ci/t.py new.apk nuevo
       - if: always()
-        uses: actions/upload-artifact@v4
-        with: {name: capturas, path: out}
+        run: |
+          pip install pillow && python3 -c "
+          import glob;from PIL import Image
+          for f in glob.glob('out/*.png'):
+              Image.open(f).convert('RGB').resize((540,1200)).save(f[:-3]+'jpg',quality=90)"
+          mkdir /tmp/c && cp out/*.jpg /tmp/c && cd /tmp/c && git init -q -b prueba-emulador-capturas && git add . 
+          git -c user.name=ci -c user.email=ci@localhost commit -qm capturas
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} prueba-emulador-capturas

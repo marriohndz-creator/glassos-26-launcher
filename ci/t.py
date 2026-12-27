@@ -8,9 +8,9 @@ def shot(n): sp.run(f'adb exec-out screencap -p > out/{tag}-{n}.png',shell=True)
 def nodes():
     sh('uiautomator dump /sdcard/u.xml'); x=sh('cat /sdcard/u.xml')
     return [(a or b,(int(l)+int(r))//2,(int(t)+int(d))//2) for a,b,l,t,r,d in re.findall(r'text="([^"]*)".*?content-desc="([^"]*)".*?bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"',x)]
-def tap(txt):
+def tap(txt,exact=False):
     for s,x,y in nodes():
-        if txt.lower() in s.lower(): sh(f'input tap {x} {y}'); time.sleep(2); return True
+        if (s==txt if exact else txt.lower() in s.lower()): sh(f'input tap {x} {y}'); time.sleep(2); return True
     print('NOT FOUND',txt,[n[0] for n in nodes() if n[0]][:60]); return False
 def perf(name,cmds,rep=6):
     sh(f'dumpsys gfxinfo {P} reset')
@@ -25,7 +25,7 @@ W,H=map(int,re.search(r'(\d+)x(\d+)',sh('wm size')).groups()); print(W,H)
 shot('01-sistema')
 sh(f'input swipe {W//2} {int(H*.70)} {W//2} {int(H*.70)} 900'); time.sleep(2); shot('02-edicion')
 if tap('Cristal 26'):
-    shot('03-panel'); tap('Pantalla') or tap('Fondo'); shot('04-panel-fondo'); tap('Cristal iOS') or tap('iOS 26'); time.sleep(3); shot('05-fondo'); sh('input keyevent BACK'); time.sleep(1); sh('input keyevent BACK')
+    shot('03-panel'); sh(f'input swipe {W//2} {int(H*.88)} {W//2} {int(H*.62)} 500'); time.sleep(1.5); tap('iOS 26',True); time.sleep(4); shot('05-fondo'); sh('input keyevent BACK'); time.sleep(1); sh('input keyevent BACK')
 time.sleep(2); shot('06-home')
 L=f'input swipe {int(W*.85)} {int(H*.55)} {int(W*.15)} {int(H*.55)} 160'; R=f'input swipe {int(W*.15)} {int(H*.55)} {int(W*.85)} {int(H*.55)} 160'
 perf('paginas',[L,R])
@@ -37,7 +37,7 @@ perf('spotlight',[D,'input keyevent BACK','input keyevent BACK'],5)
 sp.Popen(f'adb shell input swipe {W//3} {int(H*.45)} {W//3} {int(H*.56)} 4000',shell=True); time.sleep(3.2); shot('09-tirando'); time.sleep(3)
 sh(D); time.sleep(2.5); shot('10-spotlight'); sh('input keyevent HOME'); time.sleep(2)
 sh('input keyevent HOME'); time.sleep(2)
-fol=[n for n in nodes() if n[0] in('Google','Utilidades','Social','Redes','Productividad','Herramientas','Sistema','Entretenimiento','Fotos y video')]; print('nodes',[n[0] for n in nodes() if n[0]])
+fol=[n for n in nodes() if n[0] in('Utilidades','Social','Redes','Productividad','Herramientas','Sistema','Entretenimiento','Fotos y video')]; print('nodes',[n[0] for n in nodes() if n[0]])
 if fol:
     x,y=fol[0][1:]; perf('carpeta',[f'input tap {x} {y-90}','input keyevent BACK'],5); sh(f'input tap {x} {y-90}'); time.sleep(2); shot('11-carpeta'); sh('input keyevent BACK'); time.sleep(1.5)
 n=[q for q in nodes() if q[0] and q[2]>H*.3 and q[2]<H*.8]
