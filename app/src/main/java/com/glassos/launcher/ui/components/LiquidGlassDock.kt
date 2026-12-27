@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.foundation.layout.heightIn
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
@@ -81,7 +82,7 @@ fun LiquidGlassDockArea(
                     haptic = enableHaptics,
                     onClick = onSearchPillClick
                 )
-                .height(27.dp),
+                .height(28.dp),
             shape = CircleShape,
             intensity = glassIntensity + 0.06f,
             elevation = 8.dp,
@@ -148,8 +149,8 @@ fun LiquidGlassDockArea(
         LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(30.dp),
+                .padding(horizontal = 13.dp),
+            shape = RoundedCornerShape(37.dp),
             intensity = (glassIntensity + 0.10f).coerceAtMost(1f),
             elevation = 16.dp,
             bezelScale = 1.1f
@@ -157,7 +158,8 @@ fun LiquidGlassDockArea(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                    .heightIn(min = 88.dp)
+                    .padding(horizontal = 8.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -169,7 +171,7 @@ fun LiquidGlassDockArea(
                         iconStyle = iconStyle,
                         tintColor = tintColor,
                         glassIntensity = glassIntensity,
-                        iconSize = 58.dp,
+                        iconSize = 60.dp,
                         showLabel = false,
                         badgeCount = badge,
                         isJiggleMode = isJiggleMode,

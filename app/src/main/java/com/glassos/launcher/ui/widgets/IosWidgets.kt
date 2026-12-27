@@ -257,35 +257,31 @@ private fun Weather26WidgetCard(
 ) {
     val skyColors = remember(weather.isDay, weather.weatherCode) {
         when {
-            !weather.isDay -> listOf(Color(0xE6141F3E), Color(0xE6263A6A), Color(0xE63D558B))
-            weather.weatherCode >= 61 -> listOf(Color(0xE63B526E), Color(0xE656718E), Color(0xE66D87A3))
-            weather.weatherCode in 2..3 -> listOf(Color(0xE62872C6), Color(0xE65497DC), Color(0xE680B8EC))
-            else -> listOf(Color(0xE61B76E3), Color(0xE6409CF5), Color(0xE674BEFF))
+            !weather.isDay -> listOf(Color(0x8C141F3E), Color(0x8C263A6A), Color(0x8C3D558B))
+            weather.weatherCode >= 61 -> listOf(Color(0x8C3B526E), Color(0x8C56718E), Color(0x8C6D87A3))
+            weather.weatherCode in 2..3 -> listOf(Color(0x8C2872C6), Color(0x8C5497DC), Color(0x8C80B8EC))
+            else -> listOf(Color(0x8C1B76E3), Color(0x8C409CF5), Color(0x8C74BEFF))
         }
     }
 
-    Box(
+    LiquidGlassSurface(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.22f))
-            .clip(shape)
-            .background(Brush.verticalGradient(skyColors))
-            .border(
-                width = 0.75.dp,
-                brush = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.65f),
-                    0.5f to Color.White.copy(alpha = 0.14f),
-                    1f to Color.White.copy(alpha = 0.35f)
-                ),
-                shape = shape
-            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
-            )
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            ),
+        shape = shape,
+        elevation = 8.dp
     ) {
+        // The sky is a tint over the glass, so the wallpaper still shows through
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(skyColors))
+                .padding(16.dp)
+        ) {
         if (size == WidgetSize.SMALL_2X2) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -310,7 +306,7 @@ private fun Weather26WidgetCard(
                     )
                 }
                 Text(
-                    text = "${weather.tempC}°",
+                    text = weather.tempText,
                     color = Color.White,
                     fontSize = 46.sp,
                     fontWeight = FontWeight.Light,
@@ -336,7 +332,7 @@ private fun Weather26WidgetCard(
                         )
                     }
                     Text(
-                        text = "Máx ${weather.highC}°  Mín ${weather.lowC}°",
+                        text = "Máx ${weather.highText}  Mín ${weather.lowText}",
                         color = Color.White.copy(alpha = 0.80f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
@@ -373,7 +369,7 @@ private fun Weather26WidgetCard(
                             )
                         }
                         Text(
-                            text = "${weather.tempC}°",
+                            text = weather.tempText,
                             color = Color.White,
                             fontSize = 44.sp,
                             fontWeight = FontWeight.Light,
@@ -399,7 +395,7 @@ private fun Weather26WidgetCard(
                             maxLines = 1
                         )
                         Text(
-                            text = "Máx ${weather.highC}° · Mín ${weather.lowC}°",
+                            text = "Máx ${weather.highText} · Mín ${weather.lowText}",
                             color = Color.White.copy(alpha = 0.82f),
                             fontSize = 11.5.sp,
                             maxLines = 1
@@ -444,6 +440,7 @@ private fun Weather26WidgetCard(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -754,7 +751,7 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
         ) {
             Text(
                 text = dayName,
-                color = Color(0xFFFF453A),
+                color = Color.White.copy(alpha = 0.92f),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.8.sp,

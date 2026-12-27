@@ -83,7 +83,8 @@ data class LauncherUiState(
     val isWidgetGalleryOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val editingNoteWidgetId: String? = null,
-    val folderPickerAppKey: String? = null
+    val folderPickerAppKey: String? = null,
+    val hasLayoutBackup: Boolean = false
 ) {
     val spotlightMathResult: String?
         get() = SpotlightMathEvaluator.evaluateOrNull(spotlightQuery)
@@ -116,6 +117,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val layoutStore = LayoutStore(application)
     private var packageCallback: LauncherApps.Callback? = null
     private var persistJob: Job? = null
+    private var loadJob: Job? = null
+    private var refreshJob: Job? = null
+    private var refreshPending = false
+    private var dockPackages: List<String?> = emptyList()
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -143,11 +148,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadAppsAndLayout() {
-        viewModelScope.launch {
-            val apps = repository.loadInstalledApps()
+        loadJob = viewModelScope.launch {
+            var apps = repository.loadInstalledApps()
+            var attempt = 1
+            while (apps.isEmpty() && attempt <= 6) {
+                delay(300L * attempt++)
+                apps = repository.loadInstalledApps()
+            }
+            // Never build or save a layout from an empty list; the next package callback retries
+            if (apps.isEmpty()) return@launch
+            dockPackages = repository.preferredDockPackages()
             val packs = iconCache.iconPackManager.queryInstalledIconPacks()
-            val layout = layoutStore.loadOrCreateDefault(apps)
+            val layout = layoutStore.loadOrCreateDefault(apps, dockPackages, repository::stillLaunchable)
             updateAppState(apps, layout, packs)
+            _uiState.update { it.copy(hasLayoutBackup = layoutStore.loadBackup() != null) }
+            if (refreshPending) {
+                refreshPending = false
+                refreshInstalledApps()
+            }
             // Warm icon cache for Dock + Page 0 immediately on background threads
             val priorityKeys = LinkedHashSet<String>().apply {
                 addAll(layout.dockAppKeys)
@@ -169,13 +187,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshInstalledApps() {
-        viewModelScope.launch {
+        // Android reports the launcher's own update while Home is still loading. Refreshing at that moment
+        // reconciled an empty layout and saved it over the real one: no Dock and every app on the pages.
+        if (!_uiState.value.isLoaded) {
+            if (loadJob?.isActive == true) refreshPending = true else loadAppsAndLayout()
+            return
+        }
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            delay(700) // an update fires several callbacks; settle first
             val apps = repository.loadInstalledApps()
+            if (apps.isEmpty()) return@launch
             val packs = iconCache.iconPackManager.queryInstalledIconPacks()
-            val currentLayout = _uiState.value.layout
-            val reconciled = layoutStore.reconcileWithInstalledApps(currentLayout, apps)
+            dockPackages = repository.preferredDockPackages()
+            val keep = repository.stillLaunchable(
+                layoutStore.missingPackages(_uiState.value.layout, apps)
+            )
+            val known = _uiState.value.appsByKey.keys
+            val added = apps.mapTo(HashSet()) { it.key }.apply { removeAll(known) }
+            val reconciled = layoutStore.reconcileWithInstalledApps(
+                _uiState.value.layout, apps, dockPackages, keep, added
+            )
             updateAppState(apps, reconciled, packs)
-            schedulePersist(reconciled)
+            schedulePersist()
         }
     }
 
@@ -206,14 +240,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun updateLayout(transform: (PersistedLayout) -> PersistedLayout) {
         val next = transform(_uiState.value.layout)
         _uiState.update { it.copy(layout = next) }
-        schedulePersist(next)
+        schedulePersist()
     }
 
-    private fun schedulePersist(layout: PersistedLayout) {
+    private fun schedulePersist() {
         persistJob?.cancel()
         persistJob = viewModelScope.launch {
             delay(250)
-            layoutStore.save(layout)
+            if (_uiState.value.isLoaded) layoutStore.save(_uiState.value.layout)
         }
     }
 
@@ -732,11 +766,45 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setIconStyle(style: IconStyle) = updateSettings { it.copy(iconStyle = style) }
 
-    fun resetLayoutToDefault() {
-        val defaultLayout = layoutStore.buildInitialPixelIosLayout(_uiState.value.allApps)
+    /** Rebuilds the tidy Home. The current screen is saved first, so it can always be undone. */
+    fun tidyHome() {
+        val before = _uiState.value.layout
+        val apps = _uiState.value.allApps
+        if (apps.isEmpty()) return
+        viewModelScope.launch {
+            layoutStore.saveBackup(before)
+            applyWholeLayout(layoutStore.tidyHome(before, apps, dockPackages))
+        }
+    }
+
+    /** Swaps the current screen with the saved one, so restoring can be undone too. */
+    fun restorePreviousHome() {
+        viewModelScope.launch {
+            val saved = layoutStore.loadBackup() ?: return@launch
+            val before = _uiState.value.layout
+            val apps = _uiState.value.allApps
+            if (apps.isEmpty()) return@launch
+            layoutStore.saveBackup(before)
+            val settings = before.settings.copy(
+                useBuiltInIosWallpaper = saved.settings.useBuiltInIosWallpaper,
+                useCustomWallpaper = saved.settings.useCustomWallpaper,
+                columns = saved.settings.columns
+            )
+            applyWholeLayout(
+                layoutStore.reconcileWithInstalledApps(
+                    saved.copy(settings = settings, layoutVersion = LayoutStore.LAYOUT_VERSION),
+                    apps,
+                    dockPackages
+                )
+            )
+        }
+    }
+
+    private fun applyWholeLayout(layout: PersistedLayout) {
         _uiState.update {
             it.copy(
-                layout = defaultLayout,
+                layout = layout,
+                hasLayoutBackup = true,
                 isSettingsOpen = false,
                 isJiggleMode = false,
                 openFolder = null,
@@ -744,6 +812,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 folderMenuTarget = null
             )
         }
-        schedulePersist(defaultLayout)
+        schedulePersist()
     }
 }

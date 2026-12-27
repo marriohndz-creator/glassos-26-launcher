@@ -86,7 +86,7 @@ fun HomePageGrid(
     val iconSize = when {
         settings.largeIcons -> 64.dp
         columns == 5 -> 52.dp
-        else -> 58.dp
+        else -> 60.dp
     }
     val showLabels = settings.showLabels && !settings.largeIcons
 
@@ -113,7 +113,7 @@ fun HomePageGrid(
                 }
             )
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 126.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 142.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. iOS 26 Liquid Glass & Real Android Widgets Section

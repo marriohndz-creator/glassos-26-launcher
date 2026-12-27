@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -189,27 +190,27 @@ data class HourlyWeatherSlot(
 
 @Immutable
 data class LiveWeatherState(
-    val city: String = "Ciudad de México",
-    val tempC: Int = 21,
-    val highC: Int = 24,
-    val lowC: Int = 12,
-    val conditionLabel: String = "Parcialmente nublado",
+    val city: String = "Clima",
+    val tempC: Int = 0,
+    val highC: Int = 0,
+    val lowC: Int = 0,
+    val conditionLabel: String = "Sin datos aún",
     val weatherCode: Int = 2,
     val isDay: Boolean = true,
-    val hourly: List<HourlyWeatherSlot> = listOf(
-        HourlyWeatherSlot("Ahora", 21, 2),
-        HourlyWeatherSlot("+1h", 22, 1),
-        HourlyWeatherSlot("+2h", 23, 1),
-        HourlyWeatherSlot("+3h", 22, 2)
-    ),
+    val hourly: List<HourlyWeatherSlot> = emptyList(),
     val isLoaded: Boolean = false
-)
+) {
+    // Never show made-up numbers: dashes until there is a real reading
+    val tempText: String get() = if (isLoaded) "$tempC°" else "--°"
+    val highText: String get() = if (isLoaded) "$highC°" else "--°"
+    val lowText: String get() = if (isLoaded) "$lowC°" else "--°"
+}
 
 @Serializable
 private data class GeoIpDto(
     val city: String = "",
-    val latitude: Double = 19.4326,
-    val longitude: Double = -99.1332
+    val latitude: Double,
+    val longitude: Double
 )
 
 @Serializable
@@ -265,12 +266,9 @@ object WeatherCacheStore {
     }
 
     private fun fetchLive(): LiveWeatherState {
-        // Lightweight IP geolocation (zero GPS battery drain!) with clean Mexico fallback
-        val geo = runCatching {
-            val text = httpGet("https://get.geojs.io/v1/ip/geo.json")
-            val dto = json.decodeFromString<GeoIpDto>(text)
-            dto
-        }.getOrElse { GeoIpDto(city = "Tu ubicación", latitude = 19.4326, longitude = -99.1332) }
+        // Lightweight IP geolocation (zero GPS battery drain!)
+        // If the location fails, so does the update: another city's weather would be wrong, not approximate
+        val geo = json.decodeFromString<GeoIpDto>(httpGet("https://get.geojs.io/v1/ip/geo.json"))
 
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${geo.latitude}&longitude=${geo.longitude}" +
@@ -280,7 +278,7 @@ object WeatherCacheStore {
             "&timezone=auto&forecast_days=1"
         val body = httpGet(url)
         val dto = json.decodeFromString<OpenMeteoDto>(body)
-        val cur = dto.current ?: return LiveWeatherState()
+        val cur = dto.current ?: error("no current weather")
         val temp = cur.temperature_2m.roundToInt()
         val high = dto.daily?.temperature_2m_max?.firstOrNull()?.roundToInt() ?: (temp + 3)
         val low = dto.daily?.temperature_2m_min?.firstOrNull()?.roundToInt() ?: (temp - 5)
@@ -308,7 +306,7 @@ object WeatherCacheStore {
             conditionLabel = wmoDescriptionEs(cur.weather_code),
             weatherCode = cur.weather_code,
             isDay = cur.is_day == 1,
-            hourly = if (hourlySlots.size >= 4) hourlySlots else LiveWeatherState().hourly,
+            hourly = hourlySlots,
             isLoaded = true
         )
     }
@@ -350,6 +348,12 @@ fun rememberLiveWeatherState(): LiveWeatherState {
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             state = WeatherCacheStore.getOrRefresh()
+            // Right after boot or an update the network may not be up yet: a few retries, then stop
+            var retry = 1
+            while (!state.isLoaded && retry <= 5) {
+                delay(6_000L * retry++)
+                state = WeatherCacheStore.getOrRefresh()
+            }
         }
     }
     return state

@@ -134,9 +134,9 @@ private fun linearShader(bitmap: Bitmap): BitmapShader =
 
 private fun buildBackdropShaderPack(source: Bitmap): BackdropShaderPack {
     val clearBase = scaledToCover(source, 540, 1200)
-    val clear = vibrantBlur(clearBase, radius = 1, saturation = 1.10f)
+    val clear = vibrantBlur(clearBase, radius = 1, saturation = 1.15f)
     val frostBase = scaledToCover(clearBase, 216, 480)
-    val frost = vibrantBlur(frostBase, radius = 4, saturation = 1.25f)
+    val frost = vibrantBlur(frostBase, radius = 3, saturation = 1.45f)
     if (frostBase !== clearBase) frostBase.recycle()
     if (clearBase !== source) clearBase.recycle()
 

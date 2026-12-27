@@ -364,9 +364,9 @@ fun IosAppIcon(
                 textAlign = TextAlign.Center,
                 style = TextStyle(
                     shadow = Shadow(
-                        color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.52f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 3.5f
+                        color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.78f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 8f
                     )
                 ),
                 modifier = Modifier

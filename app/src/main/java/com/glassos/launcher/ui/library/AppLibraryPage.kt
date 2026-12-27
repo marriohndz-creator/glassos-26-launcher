@@ -83,6 +83,7 @@ import kotlinx.coroutines.launch
 fun AppLibraryPage(
     categorizedApps: List<Pair<AppCategory, List<AppInfo>>>,
     allApps: List<AppInfo>,
+    suggestedApps: List<AppInfo>,
     iconCache: IconCache,
     iconStyle: IconStyle,
     tintColor: Color,
@@ -96,6 +97,7 @@ fun AppLibraryPage(
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val recentlyAdded = remember(allApps) { allApps.sortedByDescending { it.installedAt }.take(4) }
     var listMode by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -214,9 +216,23 @@ fun AppLibraryPage(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    if (suggestedApps.size >= 2) {
+                        item(key = "suggested") {
+                            CategoryPod(
+                                "Sugerencias", suggestedApps, iconCache, iconStyle, tintColor, glassIntensity,
+                                onLaunchApp = onLaunchApp, onExpandCategory = {}
+                            )
+                        }
+                        item(key = "recent") {
+                            CategoryPod(
+                                "Recientes", recentlyAdded, iconCache, iconStyle, tintColor, glassIntensity,
+                                onLaunchApp = onLaunchApp, onExpandCategory = {}
+                            )
+                        }
+                    }
                     items(categorizedApps, key = { it.first.name }) { (category, apps) ->
                         CategoryPod(
-                            category = category,
+                            title = category.displayName,
                             apps = apps,
                             iconCache = iconCache,
                             iconStyle = iconStyle,
@@ -245,7 +261,7 @@ fun AppLibraryPage(
 
 @Composable
 private fun CategoryPod(
-    category: AppCategory,
+    title: String,
     apps: List<AppInfo>,
     iconCache: IconCache,
     iconStyle: IconStyle,
@@ -333,13 +349,20 @@ private fun CategoryPod(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = category.displayName,
+            text = title,
             color = Color.White.copy(alpha = 0.94f),
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.Black.copy(alpha = 0.60f),
+                    offset = androidx.compose.ui.geometry.Offset(0f, 1.5f),
+                    blurRadius = 8f
+                )
+            )
         )
     }
 }
@@ -370,7 +393,7 @@ private fun PodIconSlot(
                 iconStyle = iconStyle,
                 tintColor = tintColor,
                 glassIntensity = glassIntensity,
-                size = 56.dp,
+                size = 62.dp,
                 liveIconType = liveType,
                 modifier = Modifier
                     .onGloballyPositioned { coords ->
@@ -405,11 +428,11 @@ private fun MiniClusterIcon(
             iconStyle = iconStyle,
             tintColor = tintColor,
             glassIntensity = glassIntensity,
-            size = 24.dp,
+            size = 27.dp,
             liveIconType = liveType
         )
     } else {
-        Spacer(modifier = Modifier.size(24.dp))
+        Spacer(modifier = Modifier.size(27.dp))
     }
 }
 
@@ -568,7 +591,7 @@ fun ExpandedCategoryOverlay(
     IosOriginPopContainer(
         target = category,
         sourceBounds = sourceBounds,
-        scrimMaxAlpha = 0.42f,
+        scrimMaxAlpha = 0.14f,
         onProgressChanged = onProgressChanged,
         onDismiss = onDismiss
     ) { activeCategory ->
@@ -595,8 +618,7 @@ fun ExpandedCategoryOverlay(
                         onClick = {}
                     ),
                 shape = RoundedCornerShape(36.dp),
-                intensity = (glassIntensity + 0.22f).coerceAtMost(1f),
-                darkBackdrop = true,
+                intensity = 1f,
                 elevation = 20.dp
             ) {
                 LazyVerticalGrid(

@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.theme.LocalGlassInk
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.draw.drawBehind
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
@@ -126,109 +128,75 @@ fun HapticTouchMenuOverlay(
             )
         }
     ) { activeTarget ->
+        var expanded by remember(activeTarget.app.key) { mutableStateOf(false) }
         LiquidGlassSurface(
             modifier = Modifier
-                .width(256.dp)
+                .width(250.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 ),
-            shape = RoundedCornerShape(18.dp),
-            intensity = (glassIntensity + 0.25f).coerceAtMost(1f),
-            darkBackdrop = true,
+            shape = RoundedCornerShape(28.dp),
+            intensity = glassIntensity,
+            lightBackdrop = true,
             elevation = 24.dp
         ) {
+            // Four everyday actions; the rest waits behind the chevron
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .padding(vertical = 7.dp)
             ) {
-                activeTarget.shortcuts.forEach { shortcut ->
-                    MenuActionRow(
-                        label = shortcut.label,
-                        icon = Icons.Rounded.Bolt,
-                        onClick = { onShortcutClick(shortcut) }
-                    )
-                    MenuDivider()
+                if (onAddToHome != null) {
+                    MenuActionRow("Agregar al inicio", Icons.AutoMirrored.Rounded.AddToHomeScreen, onClick = onAddToHome)
+                } else {
+                    MenuActionRow("Editar inicio", Icons.Rounded.Edit, onClick = onEditHomeScreen)
                 }
-
                 MenuActionRow(
-                    label = "Editar pantalla de inicio",
-                    icon = Icons.Rounded.Edit,
-                    onClick = onEditHomeScreen
-                )
-                MenuDivider()
-
-                MenuActionRow(
-                    label = if (activeTarget.isInDock) "Quitar del Dock" else "Fijar en el Dock",
-                    icon = Icons.Rounded.Dock,
+                    if (activeTarget.isInDock) "Quitar del Dock" else "Fijar en el Dock",
+                    Icons.Rounded.Dock,
                     onClick = onToggleDock
                 )
-                MenuDivider()
-
                 if (onRemoveFromFolder != null) {
-                    MenuActionRow(
-                        label = "Sacar de la carpeta",
-                        icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                        onClick = onRemoveFromFolder
-                    )
-                    MenuDivider()
+                    MenuActionRow("Sacar de la carpeta", Icons.AutoMirrored.Rounded.DriveFileMove, onClick = onRemoveFromFolder)
                 } else {
-                    MenuActionRow(
-                        label = "Mover a carpeta…",
-                        icon = Icons.Rounded.CreateNewFolder,
-                        onClick = onMoveToFolder
-                    )
-                    MenuDivider()
+                    MenuActionRow("Mover a carpeta", Icons.Rounded.CreateNewFolder, onClick = onMoveToFolder)
                 }
-
-                if (onMoveToNextPage != null) {
-                    MenuActionRow(
-                        label = "Mover a siguiente página",
-                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        onClick = onMoveToNextPage
-                    )
-                    MenuDivider()
-                }
-
                 if (onRemoveFromHome != null) {
-                    MenuActionRow(
-                        label = "Quitar del Inicio",
-                        icon = Icons.Rounded.RemoveCircleOutline,
-                        onClick = onRemoveFromHome
-                    )
                     MenuDivider()
-                } else if (onAddToHome != null) {
-                    MenuActionRow(
-                        label = "Agregar al Inicio",
-                        icon = Icons.AutoMirrored.Rounded.AddToHomeScreen,
-                        onClick = onAddToHome
-                    )
-                    MenuDivider()
+                    MenuActionRow("Quitar del inicio", Icons.Rounded.RemoveCircleOutline, MenuRed, onRemoveFromHome)
                 }
 
-                MenuActionRow(
-                    label = "Ajustes Cristal 26",
-                    icon = Icons.Rounded.Palette,
-                    onClick = onOpenLauncherSettings
-                )
-                MenuDivider()
-
-                MenuActionRow(
-                    label = "Información de la app",
-                    icon = Icons.Rounded.Info,
-                    onClick = onAppInfo
-                )
-
-                if (!activeTarget.app.isSystemApp) {
+                if (expanded) {
                     MenuDivider()
-                    MenuActionRow(
-                        label = "Desinstalar app",
-                        icon = Icons.Rounded.DeleteOutline,
-                        tint = Color(0xFFFF453A),
-                        onClick = onUninstall
-                    )
+                    activeTarget.shortcuts.take(4).forEach { shortcut ->
+                        MenuActionRow(shortcut.label, Icons.Rounded.Bolt, onClick = { onShortcutClick(shortcut) })
+                    }
+                    if (onMoveToNextPage != null) {
+                        MenuActionRow("Pasar a otra página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
+                    }
+                    MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
+                    MenuActionRow("Ajustes Cristal 26", Icons.Rounded.Palette, onClick = onOpenLauncherSettings)
+                    if (!activeTarget.app.isSystemApp) {
+                        MenuActionRow("Desinstalar app", Icons.Rounded.DeleteOutline, MenuRed, onUninstall)
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = true }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = "Más opciones",
+                            tint = LocalGlassInk.current.copy(alpha = 0.45f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -263,30 +231,28 @@ fun FolderContextMenuOverlay(
                     indication = null,
                     onClick = {}
                 ),
-            shape = RoundedCornerShape(18.dp),
-            intensity = (glassIntensity + 0.25f).coerceAtMost(1f),
-            darkBackdrop = true,
+            shape = RoundedCornerShape(28.dp),
+            intensity = glassIntensity,
+            lightBackdrop = true,
             elevation = 24.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
                 Text(
                     text = activeTarget.folder.name,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = LocalGlassInk.current.copy(alpha = 0.55f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )
-                MenuDivider()
                 MenuActionRow(
-                    label = "Abrir / Renombrar carpeta",
+                    label = "Abrir y renombrar",
                     icon = Icons.Rounded.FolderOpen,
                     onClick = onOpenAndRename
                 )
-                MenuDivider()
                 MenuActionRow(
-                    label = "Editar pantalla de inicio",
+                    label = "Editar inicio",
                     icon = Icons.Rounded.Edit,
                     onClick = onEditHomeScreen
                 )
@@ -294,7 +260,7 @@ fun FolderContextMenuOverlay(
                 MenuActionRow(
                     label = "Disolver carpeta",
                     icon = Icons.Rounded.FolderDelete,
-                    tint = Color(0xFFFF453A),
+                    tint = MenuRed,
                     onClick = onDissolveFolder
                 )
             }
@@ -363,7 +329,7 @@ private fun <T> AnchoredPopupScaffold(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .drawBehind { drawRect(Color.Black, alpha = (0.30f * p()).coerceIn(0f, 1f)) }
+            .drawBehind { drawRect(Color.Black, alpha = (0.10f * p()).coerceIn(0f, 1f)) }
             .then(
                 if (target != null) {
                     Modifier.clickable(
@@ -444,36 +410,37 @@ private fun <T> AnchoredPopupScaffold(
     }
 }
 
+private val MenuRed = Color(0xFFE0252B)
+
 @Composable
 private fun MenuActionRow(
     label: String,
     icon: ImageVector,
-    tint: Color = Color.White,
+    tint: Color = LocalGlassInk.current,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 11.5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = label,
             color = tint,
-            fontSize = 14.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint.copy(alpha = 0.90f),
-            modifier = Modifier.size(17.dp)
         )
     }
 }
@@ -481,7 +448,8 @@ private fun MenuActionRow(
 @Composable
 private fun MenuDivider() {
     HorizontalDivider(
-        thickness = 0.5.dp,
-        color = Color.White.copy(alpha = 0.12f)
+        thickness = 0.7.dp,
+        color = LocalGlassInk.current.copy(alpha = 0.12f),
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp)
     )
 }
