@@ -1,5 +1,6 @@
 package com.glassos.launcher.system
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
@@ -119,7 +120,11 @@ fun rememberLiveMediaState(): Pair<LiveMediaState, LiveMediaControllerHolder> {
             if (chosen != null) {
                 val cb = object : MediaController.Callback() {
                     override fun onMetadataChanged(metadata: MediaMetadata?) = publishFrom(chosen)
-                    override fun onPlaybackStateChanged(state: PlaybackState?) = publishFrom(chosen)
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        // Players report position every second or so; only play/pause matters here.
+                        // Re-reading metadata decoded the artwork again and redrew the blurred card.
+                        mediaState = mediaState.copy(isPlaying = state?.state == PlaybackState.STATE_PLAYING)
+                    }
                 }
                 activeCallback = cb
                 runCatching { chosen.registerCallback(cb) }
@@ -340,8 +345,12 @@ object WeatherCacheStore {
 @Composable
 fun rememberLiveWeatherState(): LiveWeatherState {
     var state by remember { mutableStateOf(LiveWeatherState()) }
-    LaunchedEffect(Unit) {
-        state = WeatherCacheStore.getOrRefresh()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // On every return Home (network at most every 20 min). It used to load once and stay stale for days.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            state = WeatherCacheStore.getOrRefresh()
+        }
     }
     return state
 }

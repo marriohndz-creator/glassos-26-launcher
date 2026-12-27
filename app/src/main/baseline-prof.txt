@@ -1,0 +1,2 @@
+HSPLcom/glassos/launcher/**->**(**)**
+Lcom/glassos/launcher/**;

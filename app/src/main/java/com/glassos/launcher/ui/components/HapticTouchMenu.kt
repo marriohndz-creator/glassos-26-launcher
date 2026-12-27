@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.ui.draw.drawBehind
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -118,7 +119,7 @@ fun HapticTouchMenuOverlay(
                 size = tileSize,
                 liveIconType = liveType,
                 modifier = Modifier.graphicsLayer {
-                    val s = 1f + 0.09f * p
+                    val s = 1f + 0.09f * p()
                     scaleX = s
                     scaleY = s
                 }
@@ -312,7 +313,7 @@ private fun <T> AnchoredPopupScaffold(
     sourceBounds: Rect?,
     onProgressChanged: (Float) -> Unit,
     onDismiss: () -> Unit,
-    liftedAnchor: (@Composable (T, Rect?, Float) -> Unit)?,
+    liftedAnchor: (@Composable (T, Rect?, () -> Float) -> Unit)?,
     menuContent: @Composable (T) -> Unit
 ) {
     var renderedTarget by remember { mutableStateOf(target) }
@@ -349,7 +350,7 @@ private fun <T> AnchoredPopupScaffold(
     }
 
     val current = renderedTarget ?: return
-    val p = progress.value
+    val p = { progress.value }
     val density = LocalDensity.current
     val marginPx = with(density) { 14.dp.toPx() }
     val gapPx = with(density) { 12.dp.toPx() }
@@ -362,11 +363,15 @@ private fun <T> AnchoredPopupScaffold(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = (0.30f * p).coerceIn(0f, 1f)))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { if (target != null) onDismiss() }
+            .drawBehind { drawRect(Color.Black, alpha = (0.30f * p()).coerceIn(0f, 1f)) }
+            .then(
+                if (target != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+                } else Modifier
             )
     ) {
         val screenW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -406,10 +411,10 @@ private fun <T> AnchoredPopupScaffold(
                         if (sz.height > 0) menuH = sz.height
                     }
                     .graphicsLayer {
-                        val s = 0.72f + 0.28f * p
+                        val s = 0.72f + 0.28f * p()
                         scaleX = s
                         scaleY = s
-                        alpha = (p * 3.5f).coerceIn(0f, 1f)
+                        alpha = (p() * 3.5f).coerceIn(0f, 1f)
                         transformOrigin = TransformOrigin(pivotX, pivotY)
                     }
             ) {
@@ -421,10 +426,10 @@ private fun <T> AnchoredPopupScaffold(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .graphicsLayer {
-                        val s = 0.82f + 0.18f * p
+                        val s = 0.82f + 0.18f * p()
                         scaleX = s
                         scaleY = s
-                        alpha = (p * 3.5f).coerceIn(0f, 1f)
+                        alpha = (p() * 3.5f).coerceIn(0f, 1f)
                     }
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

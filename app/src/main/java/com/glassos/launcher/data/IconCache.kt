@@ -1,5 +1,10 @@
 package com.glassos.launcher.data
 
+import com.glassos.launcher.ui.theme.DefaultSquircleShape
+import androidx.compose.ui.graphics.asAndroidPath
+import android.graphics.Shader
+import android.graphics.Paint
+import android.graphics.BitmapShader
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
@@ -61,7 +66,7 @@ class IconCache(private val context: Context) {
             if (!iconPackPackage.isNullOrBlank()) {
                 val packDrawable = iconPackManager.loadIconForApp(iconPackPackage, app)
                 if (packDrawable != null) {
-                    val bmp = renderFullBleedSquare(packDrawable, iconPx).asImageBitmap()
+                    val bmp = finishIcon(renderFullBleedSquare(packDrawable, iconPx)).asImageBitmap()
                     cache.put(key, bmp)
                     return@withContext bmp
                 }
@@ -78,7 +83,7 @@ class IconCache(private val context: Context) {
                             if (s !== raw) raw.recycle()
                             s
                         } else raw
-                        scaled.asImageBitmap()
+                        finishIcon(scaled).asImageBitmap()
                     }.getOrNull()
                     if (decoded != null) {
                         cache.put(key, decoded)
@@ -98,7 +103,7 @@ class IconCache(private val context: Context) {
                 activityInfo.getBadgedIcon(context.resources.displayMetrics.densityDpi)
             }.getOrNull() ?: return@withContext null
 
-            val bitmap = renderFullBleedSquare(drawable, iconPx).asImageBitmap()
+            val bitmap = finishIcon(renderFullBleedSquare(drawable, iconPx)).asImageBitmap()
             cache.put(key, bitmap)
             bitmap
         }
@@ -127,6 +132,24 @@ class IconCache(private val context: Context) {
 
     fun clear() {
         cache.evictAll()
+    }
+
+    /**
+     * Cuts the squircle into the bitmap once, off the main thread. Clipping to a curved path on every
+     * frame, for every icon and folder miniature, was the most expensive part of a page swipe.
+     * Mipmaps keep the small folder and App Library miniatures sharp.
+     */
+    private fun finishIcon(src: Bitmap): Bitmap {
+        val w = src.width.toFloat()
+        val h = src.height.toFloat()
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        Canvas(out).drawPath(DefaultSquircleShape.path(w, h).asAndroidPath(), paint)
+        out.setHasMipMap(true)
+        out.prepareToDraw()
+        return out
     }
 
     private fun renderFullBleedSquare(drawable: Drawable, sizePx: Int): Bitmap {

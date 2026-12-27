@@ -175,15 +175,15 @@ class IosSquircleShape(val cornerFraction: Float = 0.225f) : Shape {
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density
-    ): Outline {
-        val w = size.width
-        val h = size.height
+    ): Outline = Outline.Generic(path(size.width, size.height))
+
+    fun path(w: Float, h: Float): Path {
         val minDim = minOf(w, h)
         val r = (minDim * cornerFraction).coerceAtMost(minDim / 2f)
         val s = (r * 1.28f).coerceAtMost(minDim / 2f)
         val c = r * 0.45f
 
-        val path = Path().apply {
+        return Path().apply {
             moveTo(s, 0f)
             lineTo(w - s, 0f)
             cubicTo(w - c, 0f, w, c, w, s)
@@ -195,7 +195,6 @@ class IosSquircleShape(val cornerFraction: Float = 0.225f) : Shape {
             cubicTo(0f, c, c, 0f, s, 0f)
             close()
         }
-        return Outline.Generic(path)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -399,7 +398,8 @@ fun Modifier.liquidGlass(
 ): Modifier = composed {
     val env = LocalWallpaperEnv.current
     val optical = LocalOpticalMotion.current
-    val pack = if (LocalInsideGlass.current) null else env.shaderPack
+    val isNested = LocalInsideGlass.current
+    val pack = if (isNested) null else env.shaderPack
     val samplesWallpaper = pack != null
     val placement = remember { mutableStateOf<GlassPlacement?>(null) }
 
@@ -417,10 +417,12 @@ fun Modifier.liquidGlass(
 
     val veil = when {
         darkBackdrop -> Color(0xFF14161C).copy(
-            alpha = if (samplesWallpaper) 0.40f + amount * 0.26f else 0.58f + amount * 0.24f
+            // Nothing can blur the icons behind a translucent sheet, so it must be nearly solid to be read
+            alpha = if (samplesWallpaper) 0.40f + amount * 0.26f else if (isNested) 0.60f else 0.93f
         )
-        !samplesWallpaper && env.isLightWallpaper && !LocalInsideGlass.current ->
-            Color.Black.copy(alpha = 0.10f + amount * 0.12f)
+        // Over the system wallpaper we cannot tell bright from dark areas: a mid grey lifts dark ones and
+        // tones down bright ones, so white labels stay legible on both
+        !samplesWallpaper && !isNested -> Color(0xFF6C707C).copy(alpha = 0.28f + amount * 0.20f)
         else -> lerp(Color.White, tint, 0.20f).copy(
             alpha = if (samplesWallpaper) 0.03f + amount * 0.11f else 0.08f + amount * 0.14f
         )

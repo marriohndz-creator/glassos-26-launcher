@@ -268,8 +268,7 @@ private fun CategoryPod(
                     podBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                 },
             shape = RoundedCornerShape(28.dp),
-            intensity = glassIntensity,
-            elevation = 8.dp
+            intensity = glassIntensity
         ) {
             Column(
                 modifier = Modifier
@@ -572,7 +571,7 @@ fun ExpandedCategoryOverlay(
         scrimMaxAlpha = 0.42f,
         onProgressChanged = onProgressChanged,
         onDismiss = onDismiss
-    ) { activeCategory, _ ->
+    ) { activeCategory ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()

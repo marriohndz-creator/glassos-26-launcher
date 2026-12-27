@@ -1,5 +1,20 @@
 package com.glassos.launcher.ui
 
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
+import com.glassos.launcher.ui.components.rootRectOrNull
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.animate
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.WallpaperManager
@@ -9,7 +24,6 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -61,7 +75,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -98,7 +111,6 @@ import com.glassos.launcher.ui.components.LocalIconBoundsRegistry
 import com.glassos.launcher.ui.components.LocalIconPackPackage
 import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
 import com.glassos.launcher.ui.components.LocalLandingIconEvent
-import com.glassos.launcher.ui.components.LocalLaunchingIconKey
 import com.glassos.launcher.ui.components.LocalOutgoingIconKey
 import com.glassos.launcher.ui.components.LocalSystemSnapshot
 import com.glassos.launcher.ui.home.HomePageGrid
@@ -117,7 +129,6 @@ import com.glassos.launcher.viewmodel.LauncherViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
-import kotlin.math.absoluteValue
 
 @SuppressLint("WrongConstant")
 private fun expandSystemNotificationsPanel(context: Context) {
@@ -201,18 +212,20 @@ fun LauncherScreen(
         pagerSnapDistance = PagerSnapDistance.atMost(1),
         snapPositionalThreshold = 0.22f,
         snapAnimationSpec = spring(
-            dampingRatio = 0.86f,
-            stiffness = 280f
+            dampingRatio = 1f,
+            stiffness = 320f
         )
     )
 
     var isDraggingItem by remember { mutableStateOf(false) }
 
     // Live root-coordinate registry of all Home & Dock icons
-    val iconBoundsRegistry = remember { mutableMapOf<String, Rect>() }
+    val iconBoundsRegistry = remember { mutableMapOf<String, LayoutCoordinates>() }
 
     // Clean native app launch & organic SpringBoard return settle (ZERO fake overlay curtains, ZERO flicker!)
-    var outgoingAppKey by remember { mutableStateOf<String?>(null) }
+    val outgoingKeyState = remember { mutableStateOf<String?>(null) }
+    var outgoingAppKey by outgoingKeyState
+    val landingEvent = remember { mutableStateOf<LandingIconEvent?>(null) }
     var lastLaunchedApp by remember { mutableStateOf<AppInfo?>(null) }
     var awaitingReturn by remember { mutableStateOf(false) }
     var wentBackgroundAfterLaunch by remember { mutableStateOf(false) }
@@ -224,7 +237,6 @@ fun LauncherScreen(
     var menuPopProgress by remember { mutableFloatStateOf(0f) }
     var folderMenuPopProgress by remember { mutableFloatStateOf(0f) }
     var categoryPopProgress by remember { mutableFloatStateOf(0f) }
-    val maxPopProgress = maxOf(folderPopProgress, menuPopProgress, folderMenuPopProgress, categoryPopProgress)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -242,6 +254,7 @@ fun LauncherScreen(
                         wentBackgroundAfterLaunch = false
                         awaitingReturn = false
                         landingTriggerId++
+                        landingEvent.value = lastLaunchedApp?.let { LandingIconEvent(it.key, landingTriggerId) }
                         // Subtle, organic SpringBoard settle synchronized with Pixel's system close
                         scope.launch {
                             springboardReturnScale.snapTo(1.045f)
@@ -265,7 +278,18 @@ fun LauncherScreen(
     // Direct 1:1 vertical Spotlight pull-down (plus optional right-edge notification shade pull)
     var spotlightPullPx by remember { mutableFloatStateOf(0f) }
     val pullThresholdPx = with(density) { 44.dp.toPx() }
-    val pullProgress = (spotlightPullPx / pullThresholdPx).coerceIn(0f, 1f)
+    // Read only while drawing: reading any of these in composition rebuilt this whole screen per frame
+    val pullProgress = { (spotlightPullPx / pullThresholdPx).coerceIn(0f, 1f) }
+    var pullReleaseJob by remember { mutableStateOf<Job?>(null) }
+    val releasePull = {
+        pullReleaseJob = scope.launch {
+            animate(spotlightPullPx, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { v, _ ->
+                spotlightPullPx = v
+            }
+        }
+    }
+    val willOpen by remember { derivedStateOf { spotlightPullPx >= pullThresholdPx } }
+    val showPullBar by remember { derivedStateOf { spotlightPullPx > pullThresholdPx * 0.06f } }
 
     val hasBlockingOverlay = state.isSpotlightOpen ||
         state.openFolder != null ||
@@ -307,38 +331,75 @@ fun LauncherScreen(
         }
     }
 
-    // Hardware blur strictly for persistent in-launcher overlays (0dp at idle = 0% battery drain!)
-    val targetBlur = when {
-        hasBlurringOverlay -> 20.dp
-        maxPopProgress > 0.02f -> (maxPopProgress * 18f).dp
-        pullProgress > 0.03f -> (pullProgress * 16f).dp
-        else -> 0.dp
-    }
-    val animatedBlur by animateDpAsState(
-        targetValue = targetBlur,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
-        label = "overlayBlur"
+    // One 0..1 depth drives scale, icon blur and wallpaper blur for every overlay, so nothing jumps
+    val overlayAmount = animateFloatAsState(
+        targetValue = if (hasBlurringOverlay) 1f else 0f,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 320f),
+        label = "overlayAmount"
     )
-
-    val outgoingHomeScale by animateFloatAsState(
-        targetValue = if (outgoingAppKey != null) 0.965f else 1f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
-        label = "outgoingHomeScale"
-    )
-
-    val overlayHomeScale = when {
-        state.isSpotlightOpen -> 0.95f
-        maxPopProgress > 0.01f -> 1f - (maxPopProgress * 0.045f)
-        pullProgress > 0.03f -> 1f - (pullProgress * 0.035f)
-        else -> outgoingHomeScale
+    val depth = {
+        maxOf(
+            maxOf(overlayAmount.value, pullProgress() * 0.8f),
+            maxOf(folderPopProgress, menuPopProgress),
+            maxOf(folderMenuPopProgress, categoryPopProgress)
+        ).coerceIn(0f, 1f)
     }
 
-    // Smooth Dock visibility synced to pager offset into App Library (zero 148dp layout jump!)
-    val dockVisibility by animateFloatAsState(
-        targetValue = if (isAppLibraryPage) 0f else 1f,
-        animationSpec = IosMotion.snappy(),
-        label = "dockVisibility"
-    )
+    val outgoingHomeScale = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { outgoingAppKey != null }.collectLatest { outgoing ->
+            outgoingHomeScale.animateTo(
+                if (outgoing) 0.965f else 1f,
+                spring(dampingRatio = 0.82f, stiffness = 360f)
+            )
+        }
+    }
+
+    // The Dock follows the finger into the App Library instead of animating on its own halfway through
+    val dockHidden = {
+        (pagerState.currentPage + pagerState.currentPageOffsetFraction - (homePageCount - 1)).coerceIn(0f, 1f)
+    }
+    val isDockPresent by remember(homePageCount) {
+        derivedStateOf {
+            pagerState.currentPage + pagerState.currentPageOffsetFraction < homePageCount - 0.02f
+        }
+    }
+
+    // iOS edge resistance on the first and last page
+    val edgePull = remember { mutableFloatStateOf(0f) }
+    val edgeConnection = remember {
+        object : NestedScrollConnection {
+            var release: Job? = null
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val pulled = edgePull.floatValue
+                if (source != NestedScrollSource.UserInput || pulled == 0f || available.x * pulled >= 0f) {
+                    return Offset.Zero
+                }
+                release?.cancel()
+                val next = pulled + available.x
+                edgePull.floatValue = if (next * pulled <= 0f) 0f else next
+                return Offset(edgePull.floatValue - pulled, 0f)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.x == 0f) return Offset.Zero
+                release?.cancel()
+                edgePull.floatValue += available.x
+                return Offset(available.x, 0f)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (edgePull.floatValue == 0f) return Velocity.Zero
+                release = scope.launch {
+                    animate(edgePull.floatValue, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 260f)) { v, _ ->
+                        edgePull.floatValue = v
+                    }
+                }
+                return available
+            }
+        }
+    }
 
     val dockApps = remember(state.layout.dockAppKeys, state.appsByKey) {
         state.layout.dockAppKeys.mapNotNull { state.appsByKey[it] }
@@ -348,16 +409,9 @@ fun LauncherScreen(
         state.layout.pages.flatten().filterIsInstance<HomeItem.FolderSlot>()
     }
 
-    val landingEvent = remember(lastLaunchedApp?.key, landingTriggerId) {
-        val app = lastLaunchedApp
-        if (app != null && landingTriggerId > 0) {
-            LandingIconEvent(app.key, landingTriggerId)
-        } else null
-    }
-
     // Instant native launch from icon bounds using ActivityOptions.makeClipRevealAnimation
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
-        val resolved = rect ?: iconBoundsRegistry[app.key]
+        val resolved = rect ?: iconBoundsRegistry[app.key]?.rootRectOrNull()
         lastLaunchedApp = app
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
@@ -386,8 +440,7 @@ fun LauncherScreen(
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
         LocalLandingIconEvent provides landingEvent,
-        LocalLaunchingIconKey provides null,
-        LocalOutgoingIconKey provides outgoingAppKey,
+        LocalOutgoingIconKey provides outgoingKeyState,
         LocalOverscrollConfiguration provides null
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -401,7 +454,6 @@ fun LauncherScreen(
                     scaleY = opticalMotion.wallpaperScale
                     translationX = shiftPx
                 }
-                .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
 
             if (settings.useCustomWallpaper && customWallBmp != null) {
                 Image(
@@ -419,17 +471,38 @@ fun LauncherScreen(
                 )
             }
 
+            // Overlay blur of the wallpaper: fade in the copy already blurred for the glass, instead of
+            // running a full-screen blur on the GPU every frame
+            wallpaperEnv.shaderPack?.let { pack ->
+                val frosted = remember(pack) { pack.frostBitmap.asImageBitmap() }
+                Image(
+                    bitmap = frosted,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = depth()
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        }
+                        .then(parallaxModifier)
+                )
+            }
+
             // --- MAIN HOME + APP LIBRARY LAYER (Full height so Dock overlay NEVER causes layout jump!) ---
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val combinedScale = overlayHomeScale * springboardReturnScale.value
+                        val d = depth()
+                        val combinedScale = (1f - 0.05f * d) * outgoingHomeScale.value * springboardReturnScale.value
                         scaleX = combinedScale
                         scaleY = combinedScale
                         translationY = spotlightPullPx * 0.32f
+                        val radius = (d * 18.dp.toPx()).roundToInt()
+                        renderEffect = if (radius >= 2) {
+                            BlurEffect(radius.toFloat(), radius.toFloat(), TileMode.Decal)
+                        } else null
                     }
-                    .then(if (animatedBlur > 0.5.dp) Modifier.blur(animatedBlur) else Modifier)
             ) {
                 Column(
                     modifier = Modifier
@@ -447,6 +520,7 @@ fun LauncherScreen(
                                 var notifTriggered = false
                                 detectVerticalDragGestures(
                                     onDragStart = { startOffset ->
+                                        pullReleaseJob?.cancel()
                                         isNotificationSwipe = settings.rightSwipeNotifications &&
                                             startOffset.x > size.width * 0.68f
                                         notifTriggered = false
@@ -454,7 +528,7 @@ fun LauncherScreen(
                                     onDragEnd = {
                                         if (!isNotificationSwipe) {
                                             val shouldOpen = spotlightPullPx >= pullThresholdPx
-                                            spotlightPullPx = 0f
+                                            releasePull()
                                             if (shouldOpen) {
                                                 if (settings.enableHaptics) {
                                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -466,7 +540,7 @@ fun LauncherScreen(
                                         notifTriggered = false
                                     },
                                     onDragCancel = {
-                                        spotlightPullPx = 0f
+                                        releasePull()
                                         isNotificationSwipe = false
                                         notifTriggered = false
                                     },
@@ -488,50 +562,6 @@ fun LauncherScreen(
                             }
                         }
                 ) {
-                    // Peeking Liquid Glass Spotlight bar while pulling down
-                    if (pullProgress > 0.06f && !state.isSpotlightOpen) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 6.dp)
-                                .graphicsLayer {
-                                    alpha = pullProgress
-                                    scaleX = 0.86f + 0.14f * pullProgress
-                                    scaleY = 0.86f + 0.14f * pullProgress
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            LiquidGlassSurface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(40.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                intensity = 0.74f,
-                                darkBackdrop = true
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.88f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (pullProgress >= 0.92f) "Suelta para abrir Spotlight" else "Desliza para buscar…",
-                                        color = Color.White.copy(alpha = 0.82f),
-                                        fontSize = 14.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     // Top Jiggle Mode Liquid Glass Bar
                     AnimatedVisibility(
                         visible = state.isJiggleMode,
@@ -650,17 +680,13 @@ fun LauncherScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .nestedScroll(edgeConnection)
+                            .graphicsLayer {
+                                translationX = IosMotion.rubberband(edgePull.floatValue, size.width, 0.55f)
+                            }
                     ) { page ->
-                        val pageModifier = Modifier.graphicsLayer {
-                            val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                            val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
-                            val scale = 1f - (absOffset * 0.032f)
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = 1f - (absOffset * 0.12f)
-                            translationX = signedOffset * -16f
-                        }
-
+                        // Pages slide flat, like iOS. The old scale + alpha also forced each page through an
+                        // offscreen buffer during the swipe
                         if (page < homePageCount) {
                             val pageItems = state.layout.pages.getOrElse(page) { emptyList() }
                             val pageWidgets = remember(state.layout.widgets, page) {
@@ -741,8 +767,7 @@ fun LauncherScreen(
                                         BuiltInWidgetType.ANDROID_WIDGET -> Unit
                                     }
                                 },
-                                onDraggingStateChange = { dragging -> isDraggingItem = dragging },
-                                modifier = pageModifier
+                                onDraggingStateChange = { dragging -> isDraggingItem = dragging }
                             )
                         } else {
                             AppLibraryPage(
@@ -759,15 +784,14 @@ fun LauncherScreen(
                                 onLongPressApp = { app, rect ->
                                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                                 },
-                                onExpandCategory = { cat, rect -> viewModel.openLibraryCategory(cat, rect) },
-                                modifier = pageModifier
+                                onExpandCategory = { cat, rect -> viewModel.openLibraryCategory(cat, rect) }
                             )
                         }
                     }
                 }
 
                 // Floating Liquid Glass Dock overlaid cleanly at BottomCenter (ZERO layout jump on App Library swipe!)
-                if (dockVisibility > 0.01f) {
+                if (isDockPresent) {
                     LiquidGlassDockArea(
                         dockApps = dockApps,
                         pageCount = homePageCount,
@@ -791,10 +815,57 @@ fun LauncherScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .graphicsLayer {
-                                alpha = dockVisibility
-                                translationY = (1f - dockVisibility) * 140f
+                                translationY = dockHidden() * size.height
                             }
                     )
+                }
+            }
+
+            // Spotlight bar while pulling down. Floats above Home: inside the column it pushed the whole
+            // page down at once, and it was blurred together with the icons
+            if (showPullBar && !state.isSpotlightOpen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 6.dp)
+                        .graphicsLayer {
+                            val pull = pullProgress()
+                            alpha = pull
+                            scaleX = 0.86f + 0.14f * pull
+                            scaleY = 0.86f + 0.14f * pull
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiquidGlassSurface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        intensity = 0.74f,
+                        darkBackdrop = true
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (willOpen) "Suelta para abrir Spotlight" else "Desliza para buscar…",
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
                 }
             }
 
@@ -857,8 +928,10 @@ fun LauncherScreen(
             SpotlightOverlay(
                 visible = state.isSpotlightOpen,
                 query = state.spotlightQuery,
-                mathResult = state.spotlightMathResult,
-                filteredApps = state.spotlightFilteredApps,
+                mathResult = remember(state.spotlightQuery) { state.spotlightMathResult },
+                filteredApps = remember(state.spotlightQuery, state.allApps, state.layout.recentLaunchedKeys) {
+                    state.spotlightFilteredApps
+                },
                 recentSearches = state.layout.recentSearches,
                 iconCache = viewModel.iconCache,
                 iconStyle = settings.iconStyle,

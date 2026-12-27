@@ -1,5 +1,7 @@
 package com.glassos.launcher.viewmodel
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.app.Application
 import android.content.pm.LauncherApps
 import android.graphics.Rect
@@ -224,17 +226,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sourceBounds: Rect? = null
     ) {
         if (repository.launchApp(app, launcherContext, sourceView, sourceBounds)) {
-            updateLayout { current ->
-                val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
-                current.copy(recentLaunchedKeys = updatedRecents)
-            }
-            _uiState.update {
-                it.copy(
-                    isSpotlightOpen = false,
-                    spotlightQuery = "",
-                    contextMenuTarget = null,
-                    folderMenuTarget = null
-                )
+            // Bookkeeping waits until the system transition is over: it used to recompose Home mid-animation
+            viewModelScope.launch {
+                delay(600)
+                updateLayout { current ->
+                    val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
+                    current.copy(recentLaunchedKeys = updatedRecents)
+                }
+                _uiState.update {
+                    it.copy(
+                        isSpotlightOpen = false,
+                        spotlightQuery = "",
+                        contextMenuTarget = null,
+                        folderMenuTarget = null
+                    )
+                }
             }
         }
     }
@@ -337,21 +343,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         isInDock: Boolean,
         sourceBounds: Rect? = null
     ) {
-        val shortcuts = repository.getAppShortcuts(app.packageName)
         val onHome = isInDock || pageIndex != null || isAppOnHomeScreen(app.key)
-        _uiState.update {
-            it.copy(
-                folderMenuTarget = null,
-                contextMenuTarget = ContextMenuTarget(
-                    app = app,
-                    pageIndex = pageIndex,
-                    folderId = folderId,
-                    isInDock = isInDock,
-                    isOnHomeScreen = onHome,
-                    shortcuts = shortcuts,
-                    sourceBounds = sourceBounds
+        viewModelScope.launch {
+            // Binder call to the system: off the main thread so the long press never stalls a frame
+            val shortcuts = withContext(Dispatchers.IO) { repository.getAppShortcuts(app.packageName) }
+            _uiState.update {
+                it.copy(
+                    folderMenuTarget = null,
+                    contextMenuTarget = ContextMenuTarget(
+                        app = app,
+                        pageIndex = pageIndex,
+                        folderId = folderId,
+                        isInDock = isInDock,
+                        isOnHomeScreen = onHome,
+                        shortcuts = shortcuts,
+                        sourceBounds = sourceBounds
+                    )
                 )
-            )
+            }
         }
     }
 
