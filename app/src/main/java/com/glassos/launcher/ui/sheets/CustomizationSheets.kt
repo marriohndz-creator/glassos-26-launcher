@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.sheets
 
+import android.widget.Toast
 import com.glassos.launcher.system.SystemWallpaper
 import androidx.compose.material.icons.rounded.AutoAwesome
 import com.glassos.launcher.ui.theme.DarkGlassInk
@@ -419,6 +420,22 @@ fun CustomizeLauncherOverlay(
                                     title = "Abrir apps creciendo desde el ícono",
                                     checked = settings.popOpenAnimation,
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(popOpenAnimation = it) } }
+                                )
+                                // Android alone decides how long an app window takes to open; this is where to change it
+                                val systemSpeed = remember(visible) {
+                                    Settings.Global.getFloat(
+                                        context.contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f
+                                    )
+                                }
+                                ActionPillButton(
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    text = "Velocidad de apertura: " + when {
+                                        systemSpeed <= 0f -> "sin animación"
+                                        systemSpeed == 1f -> "normal"
+                                        else -> "${systemSpeed}x"
+                                    } + " ›",
+                                    accentColor = GlassPalette.AccentBlue,
+                                    onClick = { openAnimationSpeedSettings(context) }
                                 )
                                 SettingSwitchRow(
                                     title = "Agregar apps nuevas al inicio",
@@ -1162,3 +1179,21 @@ private fun openNotificationAccessSettings(context: Context) {
 }
 
 private enum class SystemWallpaperStep { IDLE, CONFIRM, WORKING, DONE, FAILED }
+
+/** The window animation scale lives in Developer options, which are hidden until the user turns them on. */
+private fun openAnimationSpeedSettings(context: Context) {
+    val enabled = Settings.Global.getInt(
+        context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0
+    ) == 1
+    val (action, hint) = if (enabled) {
+        Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to
+            "Busca «Escala de animación de transición» y elige 1.5x"
+    } else {
+        Settings.ACTION_DEVICE_INFO_SETTINGS to
+            "Toca 7 veces «Número de compilación» y vuelve a este botón"
+    }
+    runCatching {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Toast.makeText(context, hint, Toast.LENGTH_LONG).show()
+    }
+}

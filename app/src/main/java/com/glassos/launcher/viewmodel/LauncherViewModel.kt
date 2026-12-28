@@ -265,7 +265,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )) {
             // Bookkeeping waits until the system transition is over: it used to recompose Home mid-animation
             viewModelScope.launch {
-                delay(600)
+                delay(900)
                 updateLayout { current ->
                     val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
                     current.copy(recentLaunchedKeys = updatedRecents)
