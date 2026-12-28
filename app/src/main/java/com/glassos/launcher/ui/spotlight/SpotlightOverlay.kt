@@ -1,5 +1,8 @@
 package com.glassos.launcher.ui.spotlight
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.interaction.DragInteraction
 import java.time.ZonedDateTime
 import java.time.LocalDate
 import java.security.SecureRandom
@@ -288,7 +291,13 @@ fun SpotlightOverlay(
     ) {
         // ---- Results ----
         val list = rememberLazyListState()
-        LaunchedEffect(query) { list.scrollToItem(0) }
+        var browsing by remember { mutableStateOf(false) }
+        LaunchedEffect(query) { browsing = false }
+        LaunchedEffect(list) {
+            list.interactionSource.interactions.collect { if (it is DragInteraction.Start) browsing = true }
+        }
+        // Results that arrive later go above the ones on screen, and the list would keep them out of sight
+        LaunchedEffect(query, hits, web) { if (!browsing) list.scrollToItem(0) }
         LazyColumn(
             state = list,
             userScrollEnabled = isOpen,

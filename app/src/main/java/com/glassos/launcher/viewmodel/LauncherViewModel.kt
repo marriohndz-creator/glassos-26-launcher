@@ -365,7 +365,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val q = SearchText.fold(query)
         if (!state.layout.settings.searchWeb || q.length < 3 || search.isPrivate(hits)) return false
         if (QuickFacts.money(q, web.localCurrency()) != null || QuickFacts.weatherPlace(q) != null) return true
-        if (QuickAnswers.phone(query) != null || QuickAnswers.convert(q) != null || QuickFacts.passwordLength(q) != null) return false
+        if (QuickAnswers.phone(query) != null || QuickAnswers.convert(q) != null || QuickFacts.passwordLength(q) != null ||
+            QuickFacts.date(q, java.time.LocalDate.now()) != null || QuickFacts.clock(q, java.time.ZonedDateTime.now()) != null
+        ) return false
         if (state.spotlightMathResult != null || hits.any { it.kind == HitKind.ACTION && it.score >= 1000 }) return false
         // Looking for an app that is right here
         return (search.rankApps(query, state.allApps, state.layout.usage).firstOrNull()?.second ?: 0) < 800
