@@ -25,8 +25,17 @@ data class AppInfo(
     val label: String,
     val category: AppCategory,
     val isSystemApp: Boolean,
-    val installedAt: Long = 0L
+    val installedAt: Long = 0L,
+    /** The app's own name; [label] may be one the user gave it. */
+    val originalLabel: String = label,
+    /** An [IconSpec] chosen by the user, or null for the app's own icon. */
+    val icon: String? = null
 )
+
+/** What the user changed about one app. */
+@Serializable
+@Immutable
+data class AppLook(val name: String? = null, val icon: String? = null)
 
 @Immutable
 data class AppShortcutItem(
@@ -139,6 +148,12 @@ data class LauncherSettings(
     val tintColorArgb: Long = 0xFF64D2FF,
     val showLabels: Boolean = true,
     val largeIcons: Boolean = false,
+    val iconScale: Float = 1f,
+    val labelScale: Float = 1f,
+    /** Rows of the Home grid; null = as many as fit. */
+    val rows: Int? = null,
+    /** Tinted icons follow the wallpaper instead of [tintColorArgb]. */
+    val wallpaperTint: Boolean = false,
     val columns: Int = 4,
     val glassIntensity: Float = 0.58f,
     val showSearchPill: Boolean = true,
@@ -158,6 +173,26 @@ data class LauncherSettings(
     val searchCalendar: Boolean = false,
     val searchMusic: Boolean = false,
     val searchWeb: Boolean = false
+)
+
+/** A whole Home kept under a name: what is on it and how it looks. */
+@Serializable
+@Immutable
+data class HomeScene(
+    val id: String,
+    val name: String,
+    val pages: List<List<HomeItem>>,
+    val dockAppKeys: List<String>,
+    val widgets: List<HomeWidgetItem>,
+    val settings: LauncherSettings
+)
+
+/** Only how Home looks: switches like haptics or search sources are the same on every screen. */
+fun LauncherSettings.withLookOf(o: LauncherSettings) = copy(
+    iconStyle = o.iconStyle, tintColorArgb = o.tintColorArgb, wallpaperTint = o.wallpaperTint, showLabels = o.showLabels,
+    largeIcons = o.largeIcons, iconScale = o.iconScale, labelScale = o.labelScale, columns = o.columns, rows = o.rows,
+    glassIntensity = o.glassIntensity, useIos26IconPack = o.useIos26IconPack, iconPackPackage = o.iconPackPackage,
+    useBuiltInIosWallpaper = o.useBuiltInIosWallpaper, useCustomWallpaper = o.useCustomWallpaper
 )
 
 /** A category made by the user. */
@@ -191,6 +226,10 @@ data class PersistedLayout(
     val usage: Map<String, List<Int>> = emptyMap(),
     val settings: LauncherSettings = LauncherSettings(),
     val library: LibraryPlan = LibraryPlan(),
+    /** By app key. */
+    val looks: Map<String, AppLook> = emptyMap(),
+    /** The saved screen being used, which keeps up with its changes. */
+    val sceneId: String? = null,
     /** 0 = saved before the tidy Home (v1.0.20). See LayoutStore.loadOrCreateDefault. */
     val layoutVersion: Int = 0
 )

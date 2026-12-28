@@ -1,5 +1,6 @@
 package com.glassos.launcher.system
 
+import androidx.compose.ui.graphics.toArgb
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.graphics.ImageDecoder
@@ -89,13 +90,30 @@ data class WallpaperEnvironment(
     val shaderPack: BackdropShaderPack? = null
 )
 
+/** The liveliest colour of the wallpaper, bright enough to tint an icon or deep enough to carry white text. */
+fun WallpaperEnvironment.accent(bright: Boolean): Color {
+    val hsl = FloatArray(3)
+    val liveliest = listOf(primary, secondary, tertiary).maxBy {
+        androidx.core.graphics.ColorUtils.colorToHSL(it.toArgb(), hsl)
+        hsl[1] * (1f - kotlin.math.abs(hsl[2] - 0.5f))
+    }
+    androidx.core.graphics.ColorUtils.colorToHSL(liveliest.toArgb(), hsl)
+    // A grey photo stays grey
+    if (hsl[1] > 0.08f) hsl[1] = hsl[1].coerceAtLeast(0.5f)
+    hsl[2] = if (bright) 0.72f else 0.40f
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+}
+
 val LocalWallpaperEnv = compositionLocalOf { WallpaperEnvironment() }
 
 object CustomWallpaperStorage {
     fun file(context: Context): File = File(context.filesDir, CUSTOM_WALLPAPER_FILENAME)
 
+    /** The photo of a saved screen. */
+    fun sceneFile(context: Context, sceneId: String): File = File(context.filesDir, "scene_$sceneId.jpg")
+
     /** Decodes at a sane size with the camera rotation applied, so portrait photos do not come in sideways. */
-    private fun decodeUpright(context: Context, uri: Uri): Bitmap? {
+    internal fun decodeUpright(context: Context, uri: Uri): Bitmap? {
         fun sampleFor(longSide: Int): Int {
             var sample = 1
             while (longSide / sample > 2600) sample *= 2

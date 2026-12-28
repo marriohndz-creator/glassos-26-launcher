@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.sheets
 
+import kotlin.math.roundToInt
+import com.glassos.launcher.data.HomeScene
 import android.net.Uri
 import android.content.ClipboardManager
 import com.glassos.launcher.ui.spotlight.SearchSource
@@ -93,6 +95,7 @@ import kotlinx.coroutines.launch
 private enum class CustomizeTab(val label: String) {
     STYLE("Estilo"),
     LAYOUT("Diseño"),
+    SCENES("Pantallas"),
     SYSTEM("Sistema")
 }
 
@@ -106,6 +109,14 @@ fun CustomizeLauncherOverlay(
     visible: Boolean,
     settings: LauncherSettings,
     installedIconPacks: List<com.glassos.launcher.data.InstalledIconPack>,
+    scenes: List<HomeScene>,
+    sceneId: String?,
+    startOnScenes: Boolean,
+    maxRows: Int,
+    wallpaperColor: Color,
+    onSaveScene: (String) -> Unit,
+    onUseScene: (String) -> Unit,
+    onDeleteScene: (String) -> Unit,
     onDismiss: () -> Unit,
     onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
     onPickCustomWallpaper: () -> Unit,
@@ -120,7 +131,8 @@ fun CustomizeLauncherOverlay(
 ) {
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
-    var activeTab by remember(visible) { mutableStateOf(CustomizeTab.STYLE) }
+    var activeTab by remember(visible) { mutableStateOf(if (startOnScenes) CustomizeTab.SCENES else CustomizeTab.STYLE) }
+    com.glassos.launcher.ui.spotlight.KeyboardMakesRoom(visible && activeTab == CustomizeTab.SCENES)
     val sheetScope = rememberCoroutineScope()
     var systemWallpaperStep by remember(
         visible, settings.useCustomWallpaper, settings.useBuiltInIosWallpaper, settings.customWallpaperVersion
@@ -145,6 +157,7 @@ fun CustomizeLauncherOverlay(
             LiquidGlassSurface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .heightIn(max = 420.dp)
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -234,16 +247,25 @@ fun CustomizeLauncherOverlay(
                                 if (settings.iconStyle == IconStyle.TINTED) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .liquidPress(shape = CircleShape, onClick = { onUpdateSettings { it.copy(wallpaperTint = true) } })
+                                                .clip(CircleShape)
+                                                .background(wallpaperColor)
+                                                .border(if (settings.wallpaperTint) 2.2.dp else 0.8.dp, if (settings.wallpaperTint) DarkGlassInk else DarkGlassInk.copy(alpha = 0.18f), CircleShape)
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) { Text("Tu fondo", color = Color(0xFF0A0D14), fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                                         GlassPalette.TintPresets.forEach { argb ->
-                                            val isSel = settings.tintColorArgb == argb
+                                            val isSel = !settings.wallpaperTint && settings.tintColorArgb == argb
                                             Box(
                                                 modifier = Modifier
-                                                    .size(30.dp)
+                                                    .size(26.dp)
                                                     .liquidPress(
                                                         shape = CircleShape,
-                                                        onClick = { onUpdateSettings { it.copy(tintColorArgb = argb) } }
+                                                        onClick = { onUpdateSettings { it.copy(tintColorArgb = argb, wallpaperTint = false) } }
                                                     )
                                                     .clip(CircleShape)
                                                     .background(Color(argb))
@@ -399,29 +421,33 @@ fun CustomizeLauncherOverlay(
                             }
 
                             CustomizeTab.LAYOUT -> {
-                                SectionLabel("CUADRÍCULA")
+                                SectionLabel("COLUMNAS")
                                 LiquidGlassSegmented(
-                                    options = listOf("Cuadrícula 4×6", "Cuadrícula 5×6"),
-                                    selectedIndex = if (settings.columns == 5) 1 else 0,
-                                    onSelected = { idx ->
-                                        onUpdateSettings { it.copy(columns = if (idx == 1) 5 else 4) }
-                                    },
+                                    options = listOf("3", "4", "5", "6"),
+                                    selectedIndex = settings.columns.coerceIn(3, 6) - 3,
+                                    onSelected = { idx -> onUpdateSettings { it.copy(columns = idx + 3) } },
                                     height = 38.dp
                                 )
-                                SectionLabel("TAMAÑO DE ÍCONOS")
+                                SectionLabel("FILAS")
+                                val rowChoices = listOf<Int?>(null) + (4..maxRows).toList()
                                 LiquidGlassSegmented(
-                                    options = listOf("Estándar", "Grandes (sin texto)"),
-                                    selectedIndex = if (settings.largeIcons) 1 else 0,
-                                    onSelected = { idx ->
-                                        onUpdateSettings { it.copy(largeIcons = idx == 1) }
-                                    },
+                                    options = rowChoices.map { it?.toString() ?: "Auto" },
+                                    selectedIndex = rowChoices.indexOf(settings.rows).coerceAtLeast(0),
+                                    onSelected = { idx -> onUpdateSettings { it.copy(rows = rowChoices.getOrNull(idx)) } },
                                     height = 38.dp
                                 )
+                                SizeSlider("TAMAÑO DE ÍCONOS", settings.iconScale, 0.75f..1.25f) { v ->
+                                    // The old "large icons" switch also hid the names
+                                    onUpdateSettings { it.copy(iconScale = v, largeIcons = false, showLabels = it.showLabels && !it.largeIcons) }
+                                }
+                                SizeSlider("TAMAÑO DE NOMBRES", settings.labelScale, 0.8f..1.4f) { v ->
+                                    onUpdateSettings { it.copy(labelScale = v) }
+                                }
 
                                 SettingSwitchRow(
                                     title = "Mostrar nombres de apps",
-                                    checked = settings.showLabels,
-                                    onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
+                                    checked = settings.showLabels && !settings.largeIcons,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it, largeIcons = false) } }
                                 )
                                 SettingSwitchRow(
                                     title = "Abrir apps creciendo desde el ícono",
@@ -470,6 +496,8 @@ fun CustomizeLauncherOverlay(
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(enableHaptics = it) } }
                                 )
                             }
+
+                            CustomizeTab.SCENES -> ScenesTab(scenes, sceneId, onSaveScene, onUseScene, onDeleteScene)
 
                             CustomizeTab.SYSTEM -> {
                                 if (settings.enableBadges && !badgeAccessGranted) {
@@ -942,6 +970,74 @@ fun NoteEditorOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SizeSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        SectionLabel(title)
+        Text(
+            "${(value * 100).roundToInt()}%", color = GlassPalette.AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable { onChange(1f) }
+        )
+    }
+    // Steps of 5 %, so it is easy to come back to the same size
+    LiquidGlassSlider(value = value, onValueChange = { onChange((it * 20).roundToInt() / 20f) }, valueRange = range)
+}
+
+@Composable
+private fun ScenesTab(
+    scenes: List<HomeScene>, sceneId: String?, onSave: (String) -> Unit, onUse: (String) -> Unit, onDelete: (String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    Text(
+        if (scenes.isEmpty()) "Guarda tu inicio completo: apps, Dock, widgets, estilo y fondo. Luego cambias de uno a otro con un toque."
+        else "Lo que cambies se queda en la pantalla que estés usando. Doble toque en un espacio vacío del inicio abre esta lista.",
+        color = DarkGlassInk.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 17.sp
+    )
+    scenes.forEach { scene ->
+        val using = scene.id == sceneId
+        val apps = scene.dockAppKeys.size + scene.pages.flatten().sumOf { if (it is HomeItem.FolderSlot) it.appKeys.size else 1 }
+        Row(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(if (using) GlassPalette.AccentBlue.copy(alpha = 0.16f) else DarkGlassInk.copy(alpha = 0.08f))
+                .border(if (using) 1.2.dp else 0.7.dp, if (using) GlassPalette.AccentBlue else DarkGlassInk.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                .clickable { onUse(scene.id) }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(scene.name, color = DarkGlassInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(
+                    (if (using) "En uso · " else "") + "$apps apps · ${scene.widgets.size} widgets",
+                    color = DarkGlassInk.copy(alpha = 0.64f), fontSize = 12.5.sp
+                )
+            }
+            Text(
+                if (deleting == scene.id) "¿Borrar?" else "Borrar",
+                color = Color(0xFFC81E2B), fontSize = 13.sp, fontWeight = if (deleting == scene.id) FontWeight.Bold else FontWeight.Medium,
+                modifier = Modifier.clip(CircleShape).clickable {
+                    if (deleting == scene.id) onDelete(scene.id) else deleting = scene.id
+                }.padding(horizontal = 12.dp, vertical = 12.dp)
+            )
+        }
+    }
+    SectionLabel("GUARDAR LA PANTALLA ACTUAL COMO")
+    val ideas = listOf("Trabajo", "Noche", "Casa", "Viaje").filter { idea -> scenes.none { it.name.equals(idea, ignoreCase = true) } }
+    if (ideas.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ideas.forEach { idea -> Chip(idea) { onSave(idea) } } }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp)).background(DarkGlassInk.copy(alpha = 0.09f)).padding(horizontal = 14.dp, vertical = 11.dp)) {
+            if (name.isEmpty()) Text("Otro nombre", color = DarkGlassInk.copy(alpha = 0.5f), fontSize = 14.5.sp)
+            BasicTextField(
+                value = name, onValueChange = { name = it.take(24) }, singleLine = true, cursorBrush = SolidColor(GlassPalette.AccentBlue),
+                textStyle = TextStyle(color = DarkGlassInk, fontSize = 14.5.sp), modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Chip("Guardar") {
+            if (name.isNotBlank()) onSave(name)
+            name = ""
         }
     }
 }

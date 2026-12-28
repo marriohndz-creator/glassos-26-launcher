@@ -84,7 +84,7 @@ class CellSizes(
 
     init {
         with(density) {
-            height = minOf(pageHeight / grid.rows, 112.dp.toPx())
+            height = minOf(pageHeight / grid.rows, 160.dp.toPx())
             icon = iconSize.toPx()
             gap = 6.dp.toPx()
         }

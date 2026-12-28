@@ -33,6 +33,7 @@ class IconCache(private val context: Context) {
     private val cache = object : LruCache<String, ImageBitmap>(300) {}
 
     private fun cacheKey(app: AppInfo, useIosPack: Boolean, iconPackPackage: String?): String {
+        if (app.icon != null) return "own:${app.icon}"
         if (!iconPackPackage.isNullOrBlank()) {
             return "pack:$iconPackPackage:${app.key}"
         }
@@ -61,6 +62,9 @@ class IconCache(private val context: Context) {
 
         return withContext(Dispatchers.Default) {
             cache.get(key)?.let { return@withContext it }
+
+            // 0. The one chosen for this app. If it is gone (pack uninstalled), the app's own
+            app.icon?.let { spec -> loadOwn(spec)?.let { return@withContext it } }
 
             // 1. External Play Store Icon Pack (if user selected one)
             if (!iconPackPackage.isNullOrBlank()) {
@@ -107,6 +111,57 @@ class IconCache(private val context: Context) {
             cache.put(key, bitmap)
             bitmap
         }
+    }
+
+    fun iconFile(name: String) = java.io.File(java.io.File(context.filesDir, "icons").apply { mkdirs() }, name)
+
+    fun ownIfReady(spec: String): ImageBitmap? = cache.get("own:$spec")
+
+    /** Draws an [IconSpec]. */
+    suspend fun loadOwn(spec: String): ImageBitmap? = ownIfReady(spec) ?: withContext(Dispatchers.Default) {
+        runCatching {
+            val photo = IconSpec.photoFile(spec)
+            val fromPack = IconSpec.packIcon(spec)
+            val raw = when {
+                photo != null -> BitmapFactory.decodeFile(iconFile(photo).path)
+                fromPack != null -> iconPackManager.loadByName(fromPack.first, fromPack.second)?.let { renderFullBleedSquare(it, iconPx) }
+                else -> made(IconSpec.colorOf(spec) ?: return@runCatching null, IconSpec.signOf(spec).orEmpty())
+            } ?: return@runCatching null
+            finishIcon(raw).asImageBitmap().also { cache.put("own:$spec", it) }
+        }.getOrNull()
+    }
+
+    private fun made(color: Long, sign: String): Bitmap {
+        val out = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val base = color.toInt()
+        val size = iconPx.toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, size, androidx.core.graphics.ColorUtils.blendARGB(base, android.graphics.Color.WHITE, 0.30f),
+                androidx.core.graphics.ColorUtils.blendARGB(base, android.graphics.Color.BLACK, 0.10f), Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size, size, paint)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size * 0.54f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(sign, size / 2f, size / 2f - (text.ascent() + text.descent()) / 2f, text)
+        return out
+    }
+
+    /** Keeps the middle square of a photo at icon size. Returns the file name. */
+    suspend fun savePhoto(uri: android.net.Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val full = com.glassos.launcher.system.CustomWallpaperStorage.decodeUpright(context, uri) ?: return@runCatching null
+            val side = minOf(full.width, full.height)
+            val square = Bitmap.createBitmap(full, (full.width - side) / 2, (full.height - side) / 2, side, side)
+            val small = Bitmap.createScaledBitmap(square, iconPx, iconPx, true)
+            val name = java.util.UUID.randomUUID().toString() + ".jpg"
+            iconFile(name).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+            name
+        }.getOrNull()
     }
 
     suspend fun preloadBatch(

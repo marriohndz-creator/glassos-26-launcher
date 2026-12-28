@@ -88,6 +88,7 @@ import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
+import com.glassos.launcher.ui.widgets.WALLPAPER_TINT
 import com.glassos.launcher.ui.widgets.ownClear
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,7 +96,7 @@ import kotlinx.coroutines.withContext
 
 /** The light glass sheet that comes up from below. */
 @Composable
-private fun BottomSheet(visible: Boolean, maxHeight: Dp, dim: Float, onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+internal fun BottomSheet(visible: Boolean, maxHeight: Dp, dim: Float, onDismiss: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(IosMotion.snappy()) + slideInVertically(initialOffsetY = { it / 2 }, animationSpec = IosMotion.fluid()),
@@ -117,7 +118,7 @@ private fun BottomSheet(visible: Boolean, maxHeight: Dp, dim: Float, onDismiss: 
 }
 
 @Composable
-private fun SheetTitle(text: String, onDismiss: () -> Unit) {
+internal fun SheetTitle(text: String, onDismiss: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(text, color = DarkGlassInk, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Box(
@@ -131,7 +132,7 @@ private fun SheetTitle(text: String, onDismiss: () -> Unit) {
 private fun Label(text: String) = Text(text, color = DarkGlassInk.copy(alpha = 0.66f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-private fun Chip(text: String, chosen: Boolean = false, ink: Color = DarkGlassInk, onClick: () -> Unit) {
+internal fun Chip(text: String, chosen: Boolean = false, ink: Color = DarkGlassInk, onClick: () -> Unit) {
     val shape = RoundedCornerShape(15.dp)
     Box(
         modifier = Modifier.liquidPress(shape = shape, onClick = onClick).clip(shape)
@@ -141,7 +142,7 @@ private fun Chip(text: String, chosen: Boolean = false, ink: Color = DarkGlassIn
     ) { Text(text, color = ink, fontSize = 13.5.sp, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1) }
 }
 
-private val WidgetTints = listOf(0xFF0A6CFF, 0xFF1FA2C8, 0xFF1E9E5A, 0xFFE08A00, 0xFFE0413A, 0xFFD9468C, 0xFF7A4FE0, 0xFF20242E)
+internal val WidgetTints = listOf(0xFF0A6CFF, 0xFF1FA2C8, 0xFF1E9E5A, 0xFFE08A00, 0xFFE0413A, 0xFFD9468C, 0xFF7A4FE0, 0xFF20242E)
 private val Sizes = listOf(2 to 1, 2 to 2, 4 to 1, 4 to 2, 4 to 4)
 
 /** What can be changed in one widget. The widget itself is the preview: it changes behind the sheet. */
@@ -182,6 +183,7 @@ fun WidgetOptionsOverlay(
                 Label("Color")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Chip("Original", chosen = shown.tint == null) { onChange(null) { it.copy(tint = null, clear = null) } }
+                    Chip("De tu fondo", chosen = shown.tint == WALLPAPER_TINT) { onChange(null) { it.copy(tint = WALLPAPER_TINT) } }
                     WidgetTints.forEach { c ->
                         Box(
                             Modifier.size(34.dp).background(Color(c), CircleShape)

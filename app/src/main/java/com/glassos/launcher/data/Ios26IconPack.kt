@@ -15,6 +15,7 @@ enum class LiveIosIconType {
 object Ios26IconPack {
 
     fun liveIconTypeFor(app: AppInfo): LiveIosIconType? {
+        if (app.icon != null) return null
         val pkg = app.packageName.lowercase()
         return when {
             pkg == "com.google.android.calendar" ||

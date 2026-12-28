@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui
 
+import com.glassos.launcher.ui.sheets.AppLookOverlay
+import com.glassos.launcher.system.accent
 import android.appwidget.AppWidgetProviderInfo
 import com.glassos.launcher.ui.sheets.WidgetOptionsOverlay
 import com.glassos.launcher.ui.widgets.visibleMember
@@ -178,6 +180,7 @@ fun LauncherScreen(
     homeReturnTargets: HomeReturnTargets,
     onRequestDefaultLauncher: () -> Unit,
     onPickCustomWallpaper: () -> Unit,
+    onPickIconPhoto: () -> Unit,
     onToggleSearchSource: (SearchSource, Boolean) -> Unit,
     onRequestAddAndroidWidget: (AppWidgetProviderInfo, Int) -> Unit,
     hasPhoneLock: () -> Boolean,
@@ -202,7 +205,8 @@ fun LauncherScreen(
         useCustomWallpaper = settings.useCustomWallpaper,
         customWallpaperVersion = settings.customWallpaperVersion
     )
-    val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
+    val tintColor = if (settings.wallpaperTint) remember(wallpaperEnv.primary, wallpaperEnv.secondary) { wallpaperEnv.accent(bright = true) }
+    else remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val drag = remember { HomeDrag() }
     // While something is in the air, Home shows how it would end up
     val home = drag.shown ?: state.layout
@@ -259,7 +263,9 @@ fun LauncherScreen(
         )
     )
 
-    val homeGrid = remember(settings.columns, settings.showLabels, settings.largeIcons) { viewModel.gridFor(settings) }
+    val homeGrid = remember(
+        settings.columns, settings.rows, settings.showLabels, settings.largeIcons, settings.iconScale, settings.labelScale
+    ) { viewModel.gridFor(settings) }
     LaunchedEffect(homeGrid.rows, state.isLoaded) { viewModel.fitHome() }
     drag.pager = pagerState
     drag.grid = homeGrid
@@ -413,6 +419,7 @@ fun LauncherScreen(
         state.categoryEdit != null ||
         state.libraryPanel != null ||
         state.widgetOptionsId != null ||
+        state.lookAppKey != null ||
         state.editingNoteWidgetId != null
 
     // Notice state.isSettingsOpen is excluded so Cristal 26 provides a crystal-clear LIVE preview above the sheet!
@@ -938,6 +945,8 @@ fun LauncherScreen(
                                 },
                                 onLongPressEmpty = { viewModel.setJiggleMode(!state.isJiggleMode) },
                                 onTapEmptyInJiggle = { viewModel.setJiggleMode(false) },
+                                onDoubleTapEmpty = { viewModel.setSettingsOpen(true, onScenes = true) },
+                                tintColor = tintColor,
                                 onRemoveAppInJiggle = { app, rect ->
                                     viewModel.showContextMenu(app, page, null, isInDock = false, sourceBounds = rect)
                                 },
@@ -1305,6 +1314,7 @@ fun LauncherScreen(
                         ).show()
                     }
                 },
+                onChangeLook = { state.contextMenuTarget?.let { viewModel.openAppLook(it.app.key) } },
                 onOpenLauncherSettings = { viewModel.setSettingsOpen(true) },
                 onAppInfo = {
                     state.contextMenuTarget?.let { viewModel.openAppInfo(it.app.packageName) }
@@ -1338,6 +1348,14 @@ fun LauncherScreen(
                 visible = state.isSettingsOpen,
                 settings = settings,
                 installedIconPacks = state.installedIconPacks,
+                scenes = state.scenes,
+                sceneId = state.layout.sceneId,
+                startOnScenes = state.settingsOnScenes,
+                maxRows = remember(settings) { viewModel.gridFor(settings.copy(rows = null)).rows },
+                wallpaperColor = remember(wallpaperEnv.primary, wallpaperEnv.secondary) { wallpaperEnv.accent(bright = true) },
+                onSaveScene = { viewModel.saveScene(it) },
+                onUseScene = { viewModel.useScene(it) },
+                onDeleteScene = { viewModel.deleteScene(it) },
                 onDismiss = { viewModel.setSettingsOpen(false) },
                 onUpdateSettings = { viewModel.updateSettings(it) },
                 onPickCustomWallpaper = onPickCustomWallpaper,
@@ -1385,6 +1403,20 @@ fun LauncherScreen(
                     state.widgetOptionsId?.let { viewModel.removeWidget(it) }
                     viewModel.openWidgetOptions(null)
                 }
+            )
+
+            // --- OVERLAY 6c: ONE APP'S ICON AND NAME ---
+            AppLookOverlay(
+                app = state.lookAppKey?.let { state.appsByKey[it] },
+                packs = state.installedIconPacks,
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity,
+                onDismiss = { viewModel.openAppLook(null) },
+                onRename = { name -> state.lookAppKey?.let { viewModel.renameApp(it, name) } },
+                onIcon = { spec -> state.lookAppKey?.let { viewModel.setAppIcon(it, spec) } },
+                onPickPhoto = onPickIconPhoto
             )
 
             // --- OVERLAY 7: FOLDER PICKER & NOTE EDITOR ---

@@ -232,7 +232,8 @@ fun IosFolderTile(
             Text(
                 text = folder.name,
                 color = if (isLightBg) Color(0xFF14171F) else Color.White,
-                fontSize = 11.5.sp,
+                fontSize = 11.5.sp * LocalLabelScale.current,
+                lineHeight = 14.sp * LocalLabelScale.current,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

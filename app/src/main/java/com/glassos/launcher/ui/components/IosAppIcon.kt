@@ -113,6 +113,9 @@ val LocalLandingIconEvent = staticCompositionLocalOf<State<LandingIconEvent?>> {
 val LocalOutgoingIconKey = staticCompositionLocalOf<State<String?>> { mutableStateOf(null) }
 
 /** Last known coordinates, resolved to a Rect only when tapped instead of on every scrolled frame. */
+/** Size of the names on Home. */
+val LocalLabelScale = compositionLocalOf { 1f }
+
 class CoordinatesHolder {
     var coordinates: LayoutCoordinates? = null
 
@@ -169,10 +172,10 @@ private val ShortWeekdayFmt = DateTimeFormatter.ofPattern("EEE", Locale("es", "M
 fun rememberAppIconBitmap(app: AppInfo, iconCache: IconCache): ImageBitmap? {
     val useIosPack = LocalIos26IconPackEnabled.current
     val packPkg = LocalIconPackPackage.current
-    var bitmap by remember(app.key, useIosPack, packPkg) {
+    var bitmap by remember(app.key, app.icon, useIosPack, packPkg) {
         mutableStateOf(iconCache.getCached(app, useIosPack, packPkg))
     }
-    LaunchedEffect(app.key, useIosPack, packPkg) {
+    LaunchedEffect(app.key, app.icon, useIosPack, packPkg) {
         if (bitmap == null) {
             bitmap = iconCache.loadIcon(app, useIosPack, packPkg)
         }
@@ -215,7 +218,7 @@ fun IosAppIcon(
     val isOutgoingNative by remember(outgoingKey, app.key) {
         derivedStateOf { outgoingKey.value == app.key }
     }
-    val liveType = remember(app.packageName, useIosPack, packPkg) {
+    val liveType = remember(app.packageName, app.icon, useIosPack, packPkg) {
         if (packPkg == null) Ios26IconPack.liveIconTypeFor(app) else null
     }
 
@@ -393,7 +396,8 @@ fun IosAppIcon(
             Text(
                 text = app.label,
                 color = labelColor ?: if (isLightBg) Color(0xFF14171F) else Color.White,
-                fontSize = 11.5.sp,
+                fontSize = 11.5.sp * LocalLabelScale.current,
+                lineHeight = 14.sp * LocalLabelScale.current,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

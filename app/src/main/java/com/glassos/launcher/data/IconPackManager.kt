@@ -63,6 +63,18 @@ class IconPackManager(private val context: Context) {
         return runCatching { res.getDrawable(resId, null) }.getOrNull()
     }
 
+    /** Every icon the pack uses for some app, by name. */
+    fun allIcons(packPackage: String): List<String> {
+        val res = getPackResources(packPackage) ?: return emptyList()
+        return getOrParseAppFilter(packPackage, res).values.distinct().sorted()
+    }
+
+    fun loadByName(packPackage: String, drawable: String): Drawable? {
+        val res = getPackResources(packPackage) ?: return null
+        val id = res.getIdentifier(drawable, "drawable", packPackage)
+        return if (id == 0) null else runCatching { res.getDrawable(id, null) }.getOrNull()
+    }
+
     private fun getPackResources(packPackage: String): Resources? {
         packResources[packPackage]?.let { return it }
         val res = runCatching { context.packageManager.getResourcesForApplication(packPackage) }.getOrNull()
