@@ -347,6 +347,7 @@ class HomeDrag {
 
         val target: Any
         var pushes = true
+        var overWidget = false
         val result: () -> PersistedLayout?
         if (overDock) {
             val count = rest.dockAppKeys.size
@@ -397,6 +398,11 @@ class HomeDrag {
             target = page to spot
             pushes = widget != null || shown?.pages?.getOrNull(page)?.any { it.spot == spot && it.id !in piece.ids } == true
             result = { grid.put(rest, piece.cargo, page, spot) }
+            // Another widget waits longer before moving away: it may be where this one is going to be piled
+            overWidget = widget != null && shown?.widgets?.any { w ->
+                w.pageIndex == page && w.id != widget.id && cells.widget(w)?.translate(area.topLeft)
+                    ?.overlaps(Rect(corner, piece.rect.size)) == true
+            } == true
         }
         if (target == applied) {
             waiting = null
@@ -410,7 +416,7 @@ class HomeDrag {
             waitingSince = now
             waitingAt = finger.value
         }
-        if (!force && now - waitingSince < (if (pushes) 240 else 130)) return
+        if (!force && now - waitingSince < (if (overWidget) 650 else if (pushes) 240 else 130)) return
         applied = target
         waiting = null
         val next = result() ?: return

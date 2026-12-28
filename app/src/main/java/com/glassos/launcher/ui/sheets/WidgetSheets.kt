@@ -63,7 +63,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.glassos.launcher.ui.spotlight.KeyboardMakesRoom
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -161,7 +163,10 @@ fun WidgetOptionsOverlay(
     if (widget != null) last[0] = widget
     val shown = last[0] ?: return
     val isOwn = shown.type != BuiltInWidgetType.ANDROID_WIDGET
-    BottomSheet(visible = widget != null, maxHeight = 470.dp, dim = 0f, onDismiss = onDismiss) {
+    KeyboardMakesRoom(widget?.type == BuiltInWidgetType.SMART_STACK)
+    // Low enough to see the widget change behind it
+    val half = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+    BottomSheet(visible = widget != null, maxHeight = minOf(470.dp, half), dim = 0f, onDismiss = onDismiss) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)
