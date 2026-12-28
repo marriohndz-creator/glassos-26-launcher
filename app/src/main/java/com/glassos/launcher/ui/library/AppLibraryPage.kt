@@ -59,7 +59,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -107,7 +112,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -117,6 +121,12 @@ import com.glassos.launcher.data.AppCategory
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
+import com.glassos.launcher.data.LibraryPlan
+import com.glassos.launcher.system.UnusedReport
+import com.glassos.launcher.viewmodel.CategoryEdit
+import android.text.format.Formatter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import com.glassos.launcher.search.HitAction
 import com.glassos.launcher.search.HitIcon
 import com.glassos.launcher.search.HitKind
@@ -154,32 +164,43 @@ import kotlin.math.roundToInt
 
 /** One square of the App Library. */
 @Immutable
-data class LibraryGroup(val title: String, val apps: List<AppInfo>)
+data class LibraryGroup(val id: String, val title: String, val apps: List<AppInfo>)
 
 /** What needs attention and what just arrived come first; then every category, most used apps first. */
 fun libraryGroups(
-    categorized: List<Pair<AppCategory, List<AppInfo>>>,
+    categories: List<LibraryGroup>,
     allApps: List<AppInfo>,
-    badges: Map<String, Int>,
-    usage: Map<String, List<Int>>
+    badges: Map<String, Int>
 ): List<LibraryGroup> = buildList {
     val waiting = allApps.filter { (badges[it.packageName] ?: 0) > 0 }.distinctBy { it.packageName }
         .sortedByDescending { badges[it.packageName] }
-    if (waiting.isNotEmpty()) add(LibraryGroup("Con avisos", waiting))
+    if (waiting.isNotEmpty()) add(LibraryGroup("#waiting", "Con avisos", waiting))
     val latest = allApps.filter { it.installedAt > 0 && !it.isSystemApp }.sortedByDescending { it.installedAt }.take(4)
-    if (latest.isNotEmpty()) add(LibraryGroup("Nuevas", latest))
-    categorized.forEach { (category, apps) ->
-        add(LibraryGroup(category.displayName, apps.sortedByDescending { usage[it.key]?.sum() ?: 0 }))
-    }
+    if (latest.isNotEmpty()) add(LibraryGroup("#new", "Nuevas", latest))
+    addAll(categories.filter { it.apps.isNotEmpty() })
+}
+
+/** The user's own categories, empty ones too, and then the built-in ones that hold something. */
+fun libraryCategories(allApps: List<AppInfo>, plan: LibraryPlan, usage: Map<String, List<Int>>): List<LibraryGroup> {
+    val own = plan.custom.mapTo(HashSet()) { it.id }
+    val builtIn = AppCategory.entries.mapTo(HashSet()) { it.name }
+    val apps = allApps.sortedByDescending { usage[it.key]?.sum() ?: 0 }
+        .groupBy { app -> plan.placed[app.key]?.takeIf { it in own || it in builtIn } ?: app.category.name }
+    return plan.custom.map { LibraryGroup(it.id, it.name, apps[it.id].orEmpty()) } +
+        AppCategory.entries.sortedBy { it.order }.mapNotNull { category ->
+            apps[category.name]?.let { LibraryGroup(category.name, plan.names[category.name] ?: category.displayName, it) }
+        }
 }
 
 private val BarHeight = 46.dp
 private val CloseRoom = BarHeight + 10.dp
 private const val SETTLED = 0.99f
 
+private enum class LibraryMode { SQUARES, LIST, ORGANISE }
+
 /** How the rows of the library draw an app. */
 @Immutable
-private class IconLook(
+internal class IconLook(
     val cache: IconCache, val style: IconStyle, val tint: Color, val glass: Float,
     val badges: Map<String, Int>, val newApps: Set<String>, val haptics: Boolean
 )
@@ -191,6 +212,9 @@ private class IconLook(
 @Composable
 fun AppLibraryPage(
     groups: List<LibraryGroup>,
+    categories: List<LibraryGroup>,
+    hiddenCount: Int,
+    unused: UnusedReport,
     allApps: List<AppInfo>,
     usage: Map<String, List<Int>>,
     suggestedApps: List<AppInfo>,
@@ -209,6 +233,11 @@ fun AppLibraryPage(
     onLongPressApp: (AppInfo, Rect?) -> Unit,
     onExpandGroup: (String, Rect?) -> Unit,
     onRun: (HitAction) -> Unit,
+    onMoveApp: (AppInfo, String) -> Unit,
+    onPickCategory: (AppInfo) -> Unit,
+    onEditCategory: (CategoryEdit) -> Unit,
+    onOpenHidden: () -> Unit,
+    onOpenUnused: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val look = remember(iconCache, iconStyle, tintColor, glassIntensity, badgesByPackage, enableBadges, newApps, enableHaptics) {
@@ -219,6 +248,7 @@ fun AppLibraryPage(
     }
     var query by remember { mutableStateOf("") }
     var listMode by remember { mutableStateOf(false) }
+    var organising by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -232,6 +262,7 @@ fun AppLibraryPage(
     fun close() {
         query = ""
         listMode = false
+        organising = false
         hideKeyboard()
     }
 
@@ -247,8 +278,8 @@ fun AppLibraryPage(
         onLaunchApp(app, rect)
     }
 
-    BackHandler(enabled = listMode && onPage && !covered) { close() }
-    LaunchedEffect(onPage) { if (!onPage && listMode) close() }
+    BackHandler(enabled = (listMode || organising) && onPage && !covered) { close() }
+    LaunchedEffect(onPage) { if (!onPage && (listMode || organising)) close() }
 
     KeyboardMakesRoom(listMode)
 
@@ -268,7 +299,7 @@ fun AppLibraryPage(
     val floatingInk = if (LocalWallpaperEnv.current.isLightWallpaper) DarkGlassInk else Color.White
     val searching = listMode && query.isNotBlank()
     val grown = animateFloatAsState(if (searching) 1f else 0f, IosMotion.standard(), label = "librarySheet")
-    val aside = animateFloatAsState(if (listMode) 1f else 0f, IosMotion.standard(), label = "libraryClose")
+    val aside = animateFloatAsState(if (listMode || organising) 1f else 0f, IosMotion.standard(), label = "libraryClose")
     val sheet = { grown.value.coerceIn(0f, 1f) }
     val covering by remember { derivedStateOf { grown.value >= SETTLED } }
     val open by remember { derivedStateOf { grown.value > 0.01f } }
@@ -302,15 +333,30 @@ fun AppLibraryPage(
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (listMode) 8.dp else 0.dp)
     ) {
         if (!covering) AnimatedContent(
-            targetState = listMode,
+            targetState = if (organising) LibraryMode.ORGANISE else if (listMode) LibraryMode.LIST else LibraryMode.SQUARES,
             transitionSpec = { fadeIn(IosMotion.snappy()) togetherWith fadeOut(tween(130)) },
             label = "appLibraryMode",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = BarHeight + 12.dp)
                 .graphicsLayer { alpha = 1f - sheet() }
-        ) { alphabetical ->
-            if (alphabetical) {
+        ) { mode ->
+            val tools: @Composable (Boolean) -> Unit = { canOrganise ->
+                LibraryTools(
+                    look, floatingInk, hiddenCount, unused,
+                    onOrganise = if (canOrganise) ({ organising = true }) else null,
+                    onOpenHidden = onOpenHidden, onOpenUnused = onOpenUnused
+                )
+            }
+            if (mode == LibraryMode.ORGANISE) {
+                OrganiseLibrary(
+                    categories, look, floatingInk,
+                    onMove = onMoveApp, onPick = onPickCategory,
+                    onEdit = { onEditCategory(CategoryEdit(it)) },
+                    onCreate = { onEditCategory(CategoryEdit(null, it?.key)) },
+                    tools = { tools(false) }
+                )
+            } else if (mode == LibraryMode.LIST) {
                 AlphabeticalList(
                     allApps, usage, look, dark, sheetInk, floatingInk,
                     onScroll = ::hideKeyboard, onLaunchApp = ::launchApp, onLongPressApp = onLongPressApp
@@ -328,15 +374,29 @@ fun AppLibraryPage(
                     if (suggestedApps.size >= 2) item(key = "now", span = { GridItemSpan(maxLineSpan) }) {
                         RightNow(suggestedApps, look, onPage, ::launchApp, onLongPressApp)
                     }
-                    items(groups, key = { it.title }) { group ->
-                        Pod(group, look, floatingInk, ::launchApp, onLongPressApp) { onExpandGroup(group.title, it) }
+                    items(groups, key = { it.id }) { group ->
+                        Pod(group, look, floatingInk, ::launchApp, onLongPressApp, { organising = true }) {
+                            onExpandGroup(group.id, it)
+                        }
                     }
+                    item(key = "tools", span = { GridItemSpan(maxLineSpan) }) { tools(true) }
                 }
             }
         }
 
         // ---- The search bar, which grows into the sheet of results ----
-        LiquidGlassSurface(
+        if (organising) LiquidGlassSurface(
+            modifier = Modifier.fillMaxWidth().padding(end = CloseRoom).height(BarHeight),
+            shape = CircleShape,
+            intensity = (glassIntensity + 0.10f).coerceAtMost(1f),
+            elevation = 8.dp,
+            kind = LiquidGlassKind.LENS
+        ) {
+            Text(
+                "Organiza a tu modo", color = floatingInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                style = floatingStyle(floatingInk), modifier = Modifier.align(Alignment.CenterStart).padding(start = 20.dp)
+            )
+        } else LiquidGlassSurface(
             modifier = Modifier.layout { measurable, constraints ->
                 val room = CloseRoom.toPx() * aside.value.coerceIn(0f, 1f) * (1f - sheet())
                 val width = (constraints.maxWidth - room).roundToInt().coerceAtLeast(1)
@@ -454,7 +514,7 @@ fun AppLibraryPage(
         }
 
         // ---- Close: a drop of its own until the sheet takes it in ----
-        if (listMode || aside.value > 0.01f) {
+        if (listMode || organising || aside.value > 0.01f) {
             val place = Modifier
                 .align(Alignment.TopEnd)
                 .graphicsLayer {
@@ -477,7 +537,7 @@ fun AppLibraryPage(
             Box(
                 modifier = place.liquidPress(onClick = ::close).drawBehind { drawCircle(well, alpha = sheet()) },
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Close, "Cerrar", tint = barInk, modifier = Modifier.size(21.dp)) }
+            ) { Icon(if (organising) Icons.Rounded.Check else Icons.Rounded.Close, if (organising) "Listo" else "Cerrar", tint = barInk, modifier = Modifier.size(21.dp)) }
         }
     }
 }
@@ -564,10 +624,12 @@ private fun RightNow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Pod(
     group: LibraryGroup, look: IconLook, ink: Color,
     onLaunchApp: (AppInfo, Rect?) -> Unit, onLongPressApp: (AppInfo, Rect?) -> Unit,
+    onOrganise: () -> Unit,
     onExpand: (Rect?) -> Unit
 ) {
     var bounds by remember { mutableStateOf<Rect?>(null) }
@@ -589,7 +651,9 @@ private fun Pod(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(remember { MutableInteractionSource() }, indication = null, onClick = expand)
+                    .combinedClickable(
+                        remember { MutableInteractionSource() }, indication = null, onLongClick = onOrganise, onClick = expand
+                    )
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -610,19 +674,59 @@ private fun Pod(
                 }
             }
         }
-        Text(
-            text = group.title,
-            color = ink,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            style = floatingStyle(ink),
-            modifier = Modifier
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = expand)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+        PodTitle(
+            group.title, ink,
+            Modifier.combinedClickable(
+                remember { MutableInteractionSource() }, indication = null, onLongClick = onOrganise, onClick = expand
+            )
         )
+    }
+}
+
+/** What is not an app: arranging the squares, the hidden ones and what could go. */
+@Composable
+private fun LibraryTools(
+    look: IconLook, ink: Color, hiddenCount: Int, unused: UnusedReport,
+    onOrganise: (() -> Unit)?, onOpenHidden: () -> Unit, onOpenUnused: () -> Unit
+) {
+    val context = LocalContext.current
+    LiquidGlassSurface(
+        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), intensity = look.glass, elevation = 6.dp
+    ) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            if (onOrganise != null) ToolRow(
+                Icons.Rounded.DashboardCustomize, "Organizar a tu modo", "Mueve apps y crea tus categorías", ink, onOrganise
+            )
+            if (hiddenCount > 0) ToolRow(
+                Icons.Rounded.Lock, "Apps ocultas", if (hiddenCount == 1) "1 app" else "$hiddenCount apps", ink, onOpenHidden
+            )
+            ToolRow(
+                Icons.Rounded.CleaningServices, "Casi no las usas",
+                when {
+                    !unused.granted -> "Descubre qué puedes borrar"
+                    unused.apps.isEmpty() -> "Todo en orden"
+                    else -> (if (unused.apps.size == 1) "1 app" else "${unused.apps.size} apps") +
+                        " · ${Formatter.formatShortFileSize(context, unused.bytes)} por liberar"
+                },
+                ink, onOpenUnused
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolRow(icon: ImageVector, title: String, note: String, ink: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = ink, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = floatingStyle(ink))
+            Text(note, color = ink.copy(alpha = 0.88f), fontSize = 13.sp, style = floatingStyle(ink))
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ink.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
     }
 }
 

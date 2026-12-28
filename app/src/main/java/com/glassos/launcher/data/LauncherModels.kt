@@ -121,6 +121,24 @@ data class LauncherSettings(
     val searchWeb: Boolean = false
 )
 
+/** A category made by the user. */
+@Serializable
+@Immutable
+data class LibraryCategory(val id: String, val name: String)
+
+/** What the user changed in the App Library. Categories are named by id: [AppCategory.name] or a [custom] one. */
+@Serializable
+@Immutable
+data class LibraryPlan(
+    val custom: List<LibraryCategory> = emptyList(),
+    /** App key to category id, only for the apps that were moved. */
+    val placed: Map<String, String> = emptyMap(),
+    /** New names of the built-in categories. */
+    val names: Map<String, String> = emptyMap(),
+    /** App keys that only show behind the phone's lock. */
+    val hidden: List<String> = emptyList()
+)
+
 @Serializable
 @Immutable
 data class PersistedLayout(
@@ -133,6 +151,7 @@ data class PersistedLayout(
     /** How often each app is opened, in eight 3-hour slots of the day. Never leaves the phone. */
     val usage: Map<String, List<Int>> = emptyMap(),
     val settings: LauncherSettings = LauncherSettings(),
+    val library: LibraryPlan = LibraryPlan(),
     /** 0 = saved before the tidy Home (v1.0.20). See LayoutStore.loadOrCreateDefault. */
     val layoutVersion: Int = 0
 )

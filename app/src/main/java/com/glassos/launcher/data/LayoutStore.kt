@@ -79,7 +79,7 @@ class LayoutStore(private val context: Context) {
 
     fun missingPackages(layout: PersistedLayout, installedApps: List<AppInfo>): Set<String> {
         val valid = installedApps.mapTo(HashSet()) { it.key }
-        return placedKeys(layout).filter { it !in valid }.mapTo(HashSet()) { it.substringBefore('/') }
+        return (placedKeys(layout) + layout.library.hidden + layout.library.placed.keys).filter { it !in valid }.mapTo(HashSet()) { it.substringBefore('/') }
     }
 
     private fun placedKeys(layout: PersistedLayout): List<String> =
@@ -215,13 +215,22 @@ class LayoutStore(private val context: Context) {
                         is HomeItem.FolderSlot -> item.copy(appKeys = item.appKeys.map(::current).distinct())
                     }
                 }
+            },
+            // An update that renames an app's entry must not bring it out of hiding
+            library = saved.library.run {
+                fun stays(key: String) = key in listed || key.substringBefore('/') in keepPackages
+                copy(
+                    hidden = hidden.map(::current).filter(::stays).distinct(),
+                    placed = placed.mapKeys { current(it.key) }.filterKeys(::stays)
+                )
             }
         )
-        val validKeys = listed + placedKeys(layout).filter { it.substringBefore('/') in keepPackages }
+        val hidden = layout.library.hidden.toSet()
+        val validKeys = listed + placedKeys(layout).filter { it.substringBefore('/') in keepPackages } - hidden
 
         // Home is never left without a Dock
         val cleanedDock = layout.dockAppKeys.filter { it in validKeys }.take(4)
-            .ifEmpty { fillDock(emptyList(), installedApps, dockPackages) }
+            .ifEmpty { fillDock(emptyList(), installedApps.filter { it.key !in hidden }, dockPackages) }
         val cleanedHidden = layout.hiddenFromHomeKeys.filter { it in validKeys && it !in cleanedDock }.distinct()
         val usedKeys = LinkedHashSet<String>(cleanedDock).apply { addAll(cleanedHidden) }
 
@@ -247,7 +256,7 @@ class LayoutStore(private val context: Context) {
 
         // Everything is always in the App Library; Home only grows if the user asked for it
         val newApps = if (layout.settings.newAppsToHome) {
-            installedApps.filter { it.key in newlyInstalled && it.key !in usedKeys }
+            installedApps.filter { it.key in newlyInstalled && it.key !in usedKeys && it.key !in hidden }
         } else emptyList()
         if (newApps.isNotEmpty()) {
             if (cleanedPages.isEmpty()) cleanedPages.add(emptyList())

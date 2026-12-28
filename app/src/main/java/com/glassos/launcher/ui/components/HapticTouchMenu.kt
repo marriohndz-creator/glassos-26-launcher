@@ -37,7 +37,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderDelete
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +97,9 @@ fun HapticTouchMenuOverlay(
     onMoveToNextPage: (() -> Unit)?,
     onRemoveFromHome: (() -> Unit)?,
     onAddToHome: (() -> Unit)?,
+    onMoveToCategory: () -> Unit,
+    onSetHidden: (Boolean) -> Unit,
+    isHidden: Boolean,
     onOpenLauncherSettings: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit
@@ -157,12 +163,15 @@ fun HapticTouchMenuOverlay(
                     }
                     MenuDivider()
                 }
-                if (onAddToHome != null) {
+                if (isHidden) {
+                    MenuActionRow("Volver a mostrar", Icons.Rounded.Visibility, onClick = { onSetHidden(false) })
+                } else if (onAddToHome != null) {
                     MenuActionRow("Agregar al inicio", Icons.AutoMirrored.Rounded.AddToHomeScreen, onClick = onAddToHome)
                 } else if (!away) {
                     MenuActionRow("Editar inicio", Icons.Rounded.Edit, onClick = onEditHomeScreen)
                 }
                 if (away) {
+                    if (!isHidden) MenuActionRow("Mover a categoría", Icons.Rounded.Category, onClick = onMoveToCategory)
                     MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
                     if (!activeTarget.app.isSystemApp) {
                         MenuActionRow("Desinstalar app", Icons.Rounded.DeleteOutline, MenuRed, onUninstall)
@@ -184,7 +193,7 @@ fun HapticTouchMenuOverlay(
                     MenuActionRow("Quitar del inicio", Icons.Rounded.RemoveCircleOutline, MenuRed, onRemoveFromHome)
                 }
 
-                if (expanded) {
+                if (isHidden) Unit else if (expanded) {
                     MenuDivider()
                     if (away) {
                         MenuActionRow("Fijar en el Dock", Icons.Rounded.Dock, onClick = onToggleDock)
@@ -195,6 +204,7 @@ fun HapticTouchMenuOverlay(
                     if (onMoveToNextPage != null) {
                         MenuActionRow("Pasar a otra página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
                     }
+                    MenuActionRow("Ocultar app", Icons.Rounded.VisibilityOff, onClick = { onSetHidden(true) })
                     if (!away) MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
                     MenuActionRow("Ajustes Cristal 26", Icons.Rounded.Palette, onClick = onOpenLauncherSettings)
                     if (!away && !activeTarget.app.isSystemApp) {
