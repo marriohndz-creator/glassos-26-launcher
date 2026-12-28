@@ -612,7 +612,7 @@ fun SpotlightOverlay(
                         fun piece(key: String, side: Dp = 8.dp, content: @Composable () -> Unit) {
                             val order = index++
                             item(key = key) {
-                                Box(Modifier.animateItem(placementSpec = IosMotion.standard()).padding(horizontal = side)) {
+                                Box(Modifier.animateItem(fadeInSpec = null, placementSpec = IosMotion.standard(), fadeOutSpec = tween(50)).padding(horizontal = side)) {
                                     Arriving(key, order, entered, content)
                                 }
                             }
