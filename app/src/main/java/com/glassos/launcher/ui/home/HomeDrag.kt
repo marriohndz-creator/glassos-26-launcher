@@ -39,7 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -432,6 +434,22 @@ class HomeDrag {
 
 private enum class Hold { LEFT, LIFT }
 
+/** Waits until the finger has moved more than [limit] or is gone. */
+private suspend fun AwaitPointerEventScope.awaitHold(
+    down: PointerInputChange, limit: Float, sidewaysLeaves: Boolean, onMove: (Offset) -> Unit
+): Hold {
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val change = event.changes.firstOrNull { it.id == down.id }
+        if (change == null || !change.pressed || event.changes.count { it.pressed } > 1) return Hold.LEFT
+        onMove(change.position)
+        val moved = change.position - down.position
+        if (moved.getDistance() > limit) {
+            return if (sidewaysLeaves && abs(moved.x) >= abs(moved.y)) Hold.LEFT else Hold.LIFT
+        }
+    }
+}
+
 /**
  * Picks pieces up. While editing, a short hold or a vertical pull is enough and a quick sideways swipe still
  * changes page. Outside editing the long press opens the menu as always, and moving on from it lifts the app.
@@ -454,27 +472,15 @@ fun Modifier.carriesHomePieces(
             val slop = viewConfiguration.touchSlop
             var at = down.position
 
-            suspend fun until(limit: Float, sidewaysLeaves: Boolean): Hold {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                    if (change == null || !change.pressed || event.changes.count { it.pressed } > 1) return Hold.LEFT
-                    at = change.position
-                    val moved = at - down.position
-                    if (moved.getDistance() > limit) {
-                        return if (sidewaysLeaves && abs(moved.x) >= abs(moved.y)) Hold.LEFT else Hold.LIFT
-                    }
-                }
-            }
-
             val hold = withTimeoutOrNull(if (wasEditing) 180L else viewConfiguration.longPressTimeoutMillis) {
-                if (wasEditing) until(slop, sidewaysLeaves = true) else until(slop, sidewaysLeaves = true).let { Hold.LEFT }
+                val moved = awaitHold(down, slop, sidewaysLeaves = true) { at = it }
+                if (wasEditing) moved else Hold.LEFT
             }
             if (hold == Hold.LEFT) return@awaitEachGesture
             // The menu of an app or folder is opening now; it stays unless the finger moves on
-            if (!wasEditing && piece.cargo.widget == null && until(slop * 1.6f, sidewaysLeaves = false) == Hold.LEFT) {
-                return@awaitEachGesture
-            }
+            if (!wasEditing && piece.cargo.widget == null &&
+                awaitHold(down, slop * 1.6f, sidewaysLeaves = false) { at = it } == Hold.LEFT
+            ) return@awaitEachGesture
 
             if (haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             drag.lift(piece, at)
