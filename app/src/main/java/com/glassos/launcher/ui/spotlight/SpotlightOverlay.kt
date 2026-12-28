@@ -359,9 +359,11 @@ fun SpotlightOverlay(
         if (shownWeb.videos.isNotEmpty()) add(VIDEOS)
         if (shownWeb.article != null) add(WEB)
     }.distinct()
+    // The sheet keeps showing the last results while it shrinks, instead of going blank at once
+    val last = remember { arrayOfNulls<Found>(1) }
+    if (writing) last[0] = Found(query, hero, heroGroup, gridApps, sections, groups, shownWeb, places, needsWeb)
     val filter = picked?.takeIf { it in groups }
     LaunchedEffect(writing) { if (!writing) picked = null }
-    fun shows(group: String?) = filter == null || filter == group
 
     // ---- How tall the sheet is ----
     val density = LocalDensity.current
@@ -382,8 +384,9 @@ fun SpotlightOverlay(
             }
         }
     }
-    val onSheet by remember { derivedStateOf { rise.value > bodyAt * 0.5f } }
-    val barInk by animateColorAsState(if (onSheet) sheetInk else floatingInk, tween(140), label = "barInk")
+    val onSheet by remember { derivedStateOf { rise.value > bodyAt * 0.3f } }
+    val barInk by animateColorAsState(if (onSheet) sheetInk else floatingInk, tween(80), label = "barInk")
+    val risen by remember { derivedStateOf { rise.value > 1f } }
     val floating by remember { derivedStateOf { rise.value < bodyAt } }
     val entered = remember(writing) { mutableSetOf<String>() }
 
@@ -544,7 +547,9 @@ fun SpotlightOverlay(
             kind = LiquidGlassKind.LENS,
             body = sheet
         ) {
-            if (writing) CompositionLocalProvider(LocalGlassInk provides sheetInk) {
+            val found = last[0]
+            if (found != null && (writing || risen)) CompositionLocalProvider(LocalGlassInk provides sheetInk) {
+                fun shows(group: String?) = filter == null || filter == group
                 val statusBar = WindowInsets.statusBars
                 val screen = LocalView.current
                 Column(
@@ -577,7 +582,7 @@ fun SpotlightOverlay(
                     // Results that arrive later must not push the best one out of sight
                     LaunchedEffect(query, hits, web, filter) { if (!browsing) list.scrollToItem(0) }
                     // Nothing on the phone matches: searching elsewhere is then the likeliest next step
-                    val placesFirst = hero == null
+                    val placesFirst = found.hero == null
                     LazyColumn(
                         state = list,
                         userScrollEnabled = isOpen,
@@ -616,7 +621,7 @@ fun SpotlightOverlay(
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)
                             ) {
-                                places.forEach { place ->
+                                found.places.forEach { place ->
                                     PlaceButton(place, iconCache, iconStyle, tintColor, glassIntensity) {
                                         run(HitAction.Open(place.open))
                                     }
@@ -626,7 +631,7 @@ fun SpotlightOverlay(
 
                         if (placesFirst && filter == null) piece("places", 0.dp, placesRow)
 
-                        if (needsWeb && filter == null) piece("needsWeb") {
+                        if (found.needsWeb && filter == null) piece("needsWeb") {
                             Column {
                                 GroupTitle("Para responder esto hace falta internet")
                                 Row(Modifier.padding(start = 10.dp)) {
@@ -635,51 +640,51 @@ fun SpotlightOverlay(
                             }
                         }
 
-                        shownWeb.weather?.takeIf { filter == null }?.let { w ->
+                        found.web.weather?.takeIf { filter == null }?.let { w ->
                             piece("weather") { ColourCard(Color(0xFF2468C8)) { WeatherRow(w) } }
                         }
 
-                        if (hero != null && shows(heroGroup)) piece("hero") {
+                        if (found.hero != null && shows(found.heroGroup)) piece("hero") {
                             HeroCard(
-                                hero, iconCache, iconStyle, tintColor, glassIntensity,
+                                found.hero, iconCache, iconStyle, tintColor, glassIntensity,
                                 onCopy = ::copy, onRun = ::run,
                                 onOpenApp = { launch(it, null) }, onLongPressApp = onLongPressApp
                             )
                         }
 
-                        if (gridApps.isNotEmpty() && shows(APPS)) piece("apps") {
+                        if (found.gridApps.isNotEmpty() && shows(APPS)) piece("apps") {
                             Column {
                                 GroupTitle("Apps")
                                 AppGrid(
-                                    gridApps, sheetInk, iconCache, iconStyle, tintColor, glassIntensity, badgesByPackage,
+                                    found.gridApps, sheetInk, iconCache, iconStyle, tintColor, glassIntensity, badgesByPackage,
                                     enableBadges, enableHaptics, ::launch, onLongPressApp
                                 )
                             }
                         }
 
-                        sections.filter { shows(it.first.short()) }.forEach { (kind, found) ->
+                        found.sections.filter { shows(it.first.short()) }.forEach { (kind, matches) ->
                             piece(kind.name) {
                                 Column {
                                     GroupTitle(kind.title)
-                                    found.forEach { hit ->
+                                    matches.forEach { hit ->
                                         key(hit.id) { HitRow(hit, iconCache, iconStyle, tintColor, glassIntensity, ::run) }
                                     }
                                 }
                             }
                         }
 
-                        shownWeb.article?.takeIf { shows(WEB) }?.let { a ->
+                        found.web.article?.takeIf { shows(WEB) }?.let { a ->
                             piece("article") { ArticleRow(a) { run(open(a.url)) } }
                         }
 
-                        if (shownWeb.videos.isNotEmpty() && shows(VIDEOS)) piece("videos", 0.dp) {
+                        if (found.web.videos.isNotEmpty() && shows(VIDEOS)) piece("videos", 0.dp) {
                             Column {
                                 GroupTitle("YouTube", 20.dp)
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    shownWeb.videos.forEach { video ->
+                                    found.web.videos.forEach { video ->
                                         key(video.id) {
                                             VideoCard(video) { run(open("https://www.youtube.com/watch?v=" + video.id)) }
                                         }
@@ -688,7 +693,7 @@ fun SpotlightOverlay(
                             }
                         }
 
-                        shownWeb.notice?.takeIf { filter == null }?.let { text ->
+                        found.web.notice?.takeIf { filter == null }?.let { text ->
                             piece("notice") {
                                 Text(
                                     text, color = sheetInk.copy(alpha = 0.72f), fontSize = 12.5.sp,
@@ -699,13 +704,13 @@ fun SpotlightOverlay(
 
                         if (!placesFirst && filter == null) piece("places", 0.dp) {
                             Column {
-                                GroupTitle("Buscar «${query.trim()}» en", 20.dp)
+                                GroupTitle("Buscar «${found.query.trim()}» en", 20.dp)
                                 placesRow()
                             }
                         }
                     }
-                    if (groups.size > 1) Filters(groups, filter) { picked = it }
-                    Spacer(Modifier.height(if (groups.size > 1) 4.dp else 8.dp))
+                    if (found.groups.size > 1) Filters(found.groups, filter) { picked = it }
+                    Spacer(Modifier.height(if (found.groups.size > 1) 4.dp else 8.dp))
                 }
             }
         }
@@ -807,6 +812,12 @@ fun SpotlightOverlay(
         ) { Icon(Icons.Rounded.Close, "Cerrar", tint = barInk, modifier = Modifier.size(22.dp)) }
     }
 }
+
+private class Found(
+    val query: String, val hero: Hero?, val heroGroup: String?, val gridApps: List<AppInfo>,
+    val sections: List<Pair<HitKind, List<SearchHit>>>, val groups: List<String>,
+    val web: WebResults, val places: List<SearchPlace>, val needsWeb: Boolean
+)
 
 private class BarFrame(
     val left: Float, val top: Float, val width: Float, val height: Float,
@@ -1001,16 +1012,17 @@ private fun Filters(groups: List<String>, picked: String?, onPick: (String?) -> 
     val spots = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
     val all = "Todo"
     val current = spots[picked ?: all]
-    val left by animateFloatAsState(current?.first ?: 0f, IosMotion.lensSnap(), label = "filterLeft")
-    val width by animateFloatAsState(current?.second ?: 0f, IosMotion.lensSnap(), label = "filterWidth")
+    // Only once it has a place, so it does not grow out of nothing the first time
+    val left = current?.let { animateFloatAsState(it.first, IosMotion.lensSnap(), label = "filterLeft") }
+    val width = current?.let { animateFloatAsState(it.second, IosMotion.lensSnap(), label = "filterWidth") }
     Row(
         modifier = Modifier
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .drawBehind {
                 val h = 34.dp.toPx()
-                if (width > 1f) drawRoundRect(
-                    ink.copy(alpha = 0.90f), Offset(left, (size.height - h) / 2f), Size(width, h), CornerRadius(h / 2f)
+                if (left != null && width != null) drawRoundRect(
+                    ink.copy(alpha = 0.90f), Offset(left.value, (size.height - h) / 2f), Size(width.value, h), CornerRadius(h / 2f)
                 )
             },
         horizontalArrangement = Arrangement.spacedBy(2.dp)
