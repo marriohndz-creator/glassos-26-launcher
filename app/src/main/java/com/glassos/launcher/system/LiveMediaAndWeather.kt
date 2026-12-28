@@ -270,7 +270,7 @@ object WeatherCacheStore {
                 cache[key] = System.currentTimeMillis() to fresh
                 fresh
             } else {
-                prev ?: LiveWeatherState(city = place?.name ?: "Clima", isElsewhere = place != null)
+                prev ?: LiveWeatherState(city = place?.name?.substringBefore(',') ?: "Clima", isElsewhere = place != null)
             }
         }
     }
