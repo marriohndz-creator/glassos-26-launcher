@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import kotlin.concurrent.thread
 
 @Serializable
 data class HeardSong(val title: String, val artist: String, val packageName: String, val at: Long)
@@ -49,7 +50,8 @@ object SongHistory {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val artist = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isEmpty() || artist.isEmpty()) return
-        add(context, HeardSong(title, artist, sbn.packageName, System.currentTimeMillis()))
+        val song = HeardSong(title, artist, sbn.packageName, System.currentTimeMillis())
+        thread { add(context, song) }
     }
 
     @Synchronized

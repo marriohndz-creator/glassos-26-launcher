@@ -1,5 +1,10 @@
 package com.glassos.launcher.ui.spotlight
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -173,6 +178,19 @@ fun SpotlightOverlay(
     val focus = remember { FocusRequester() }
     val ime = WindowInsets.ime
     val navigation = WindowInsets.navigationBars
+
+    // Before Android 11 the keyboard's height is only reported to windows that resize for it
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        val window = remember(context) {
+            generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<Activity>().firstOrNull()?.window
+        }
+        DisposableEffect(isOpen, window) {
+            @Suppress("DEPRECATION")
+            if (isOpen) window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            onDispose { window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) }
+        }
+    }
 
     LaunchedEffect(isOpen) {
         if (isOpen) runCatching {
