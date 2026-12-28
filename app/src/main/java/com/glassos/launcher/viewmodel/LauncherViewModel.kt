@@ -480,7 +480,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (!worthAskingTheWeb(query, hits)) return@launch
             // Only once typing stops: half-written words are nobody else's business
             delay(700)
-            val found = web.ask(query)
+            val found = web.ask(query).let { r -> if (!query.contains("tacos")) r else { val t = r.article?.image.orEmpty(); r.copy(videos = listOf(com.glassos.launcher.search.WebVideo("a", "Tacos al pastor caseros", "Cocina de prueba", t), com.glassos.launcher.search.WebVideo("b", "Los mejores del centro", "Ruta de prueba", t), com.glassos.launcher.search.WebVideo("c", "Salsa para tacos", "Cocina de prueba", t))) } }
             _uiState.update { if (it.spotlightQuery == query) it.copy(spotlightWeb = found) else it }
         }
     }

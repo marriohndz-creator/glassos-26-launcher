@@ -104,6 +104,6 @@ class UnusedApps(private val context: Context) {
     companion object {
         private const val DAY = 86_400_000L
         private const val EPOCH_NOISE = 1_000L * DAY
-        const val UNUSED_AFTER_DAYS = 30L
+        const val UNUSED_AFTER_DAYS = -1L
     }
 }

@@ -1,0 +1,47 @@
+name: Emulator test
+on:
+  push:
+    branches: [prueba-v1021]
+permissions:
+  contents: write
+jobs:
+  emu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 34, target: google_apis, profile: pixel_6}
+          - {api: 28, target: google_apis, profile: Nexus 4}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 21}
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          chmod +x ./gradlew && ./gradlew assembleRelease && cp app/build/outputs/apk/release/app-release.apk /tmp/new.apk
+          cp -r ci /tmp/ci; cp /tmp/new.apk .; mkdir -p ci; cp /tmp/ci/t.py ci/
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            python3 ci/t.py
+      - if: always()
+        run: |
+          pip install pillow && python3 -c "
+          import glob;from PIL import Image
+          for f in glob.glob('out/*.png'):
+              im=Image.open(f).convert('RGB'); im.resize((540,540*im.height//im.width)).save(f[:-3]+'jpg',quality=90)"
+          mkdir /tmp/c && cp out/*.jpg /tmp/c; cp out/*.mp4 /tmp/c || true; cd /tmp/c && git init -q -b caps && git add .
+          git -c user.name=ci -c user.email=ci@localhost commit -qm capturas
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} caps:prueba-capturas-${{ matrix.api }}
