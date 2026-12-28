@@ -523,7 +523,7 @@ fun Modifier.liquidGlass(
         fill != null -> fill
         // The middle of a panel that keeps a clear edge: it is thinner, so more of the wallpaper's colour comes through
         body != null && lightBackdrop -> Color.White.copy(alpha = if (samplesWallpaper) 0.62f + amount * 0.08f else 0.90f)
-        body != null && darkBackdrop -> Color(0xFF0E1626).copy(alpha = if (samplesWallpaper) 0.46f + amount * 0.12f else 0.86f)
+        body != null && darkBackdrop -> Color(0xFF0B1730).copy(alpha = if (samplesWallpaper) 0.54f + amount * 0.12f else 0.86f)
         // Light menus and panels: dark text on a bright pane that still picks up the wallpaper colours
         lightBackdrop -> Color.White.copy(alpha = if (samplesWallpaper) 0.70f + amount * 0.08f else 0.94f)
         darkBackdrop -> Color(0xFF101A2E).copy(

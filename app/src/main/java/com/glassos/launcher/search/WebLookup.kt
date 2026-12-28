@@ -138,7 +138,9 @@ class WebLookup(private val context: Context) {
         return QuickFacts.Fact("${digits.format(m.amount)} ${m.from} · tipo de cambio de referencia", "${digits.format(m.amount * rate)} ${m.to}")
     }
 
-    private fun weather(place: String): WebWeather? {
+    private fun weather(asked: String): WebWeather? {
+        // The way people write it, which no map knows
+        val place = if (asked in listOf("cdmx", "df", "d.f.", "mexico df", "mexico city")) "Ciudad de México" else asked
         val found = json.parseToJsonElement(
             get("https://geocoding-api.open-meteo.com/v1/search?name=${Uri.encode(place)}&count=1&language=es&format=json")
         )

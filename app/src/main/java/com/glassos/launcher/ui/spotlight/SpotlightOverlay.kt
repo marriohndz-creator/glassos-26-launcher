@@ -161,6 +161,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -361,7 +365,7 @@ fun SpotlightOverlay(
 
     // ---- How tall the sheet is ----
     val density = LocalDensity.current
-    val bodyAt = with(density) { 96.dp.toPx() }
+    val bodyAt = with(density) { 56.dp.toPx() }
     val rise = remember { Animatable(0f) }
     val sheet = { (rise.value / bodyAt).coerceIn(0f, 1f) * progress().coerceIn(0f, 1f) }
     var resultsPx by remember { mutableIntStateOf(0) }
@@ -578,22 +582,39 @@ fun SpotlightOverlay(
                         state = list,
                         userScrollEnabled = isOpen,
                         reverseLayout = true,
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .graphicsLayer {
+                                compositingStrategy =
+                                    if (list.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                // What goes on above melts away before the clear edge of the glass
+                                if (list.canScrollForward) drawRect(
+                                    Brush.verticalGradient(
+                                        0.15f to Color.Transparent, 1f to Color.Black, endY = 40.dp.toPx()
+                                    ),
+                                    size = Size(size.width, 40.dp.toPx()),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            },
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)
                     ) {
                         var index = 0
-                        fun piece(key: String, content: @Composable () -> Unit) {
+                        fun piece(key: String, side: Dp = 8.dp, content: @Composable () -> Unit) {
                             val order = index++
                             item(key = key) {
-                                Box(Modifier.animateItem(placementSpec = IosMotion.standard())) {
+                                Box(Modifier.animateItem(placementSpec = IosMotion.standard()).padding(horizontal = side)) {
                                     Arriving(key, order, entered, content)
                                 }
                             }
                         }
                         val placesRow: @Composable () -> Unit = {
                             Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp)
                             ) {
                                 places.forEach { place ->
                                     PlaceButton(place, iconCache, iconStyle, tintColor, glassIntensity) {
@@ -603,7 +624,7 @@ fun SpotlightOverlay(
                             }
                         }
 
-                        if (placesFirst && filter == null) piece("places", placesRow)
+                        if (placesFirst && filter == null) piece("places", 0.dp, placesRow)
 
                         if (needsWeb && filter == null) piece("needsWeb") {
                             Column {
@@ -651,11 +672,11 @@ fun SpotlightOverlay(
                             piece("article") { ArticleRow(a) { run(open(a.url)) } }
                         }
 
-                        if (shownWeb.videos.isNotEmpty() && shows(VIDEOS)) piece("videos") {
+                        if (shownWeb.videos.isNotEmpty() && shows(VIDEOS)) piece("videos", 0.dp) {
                             Column {
-                                GroupTitle("YouTube")
+                                GroupTitle("YouTube", 20.dp)
                                 Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     shownWeb.videos.forEach { video ->
@@ -676,9 +697,9 @@ fun SpotlightOverlay(
                             }
                         }
 
-                        if (!placesFirst && filter == null) piece("places") {
+                        if (!placesFirst && filter == null) piece("places", 0.dp) {
                             Column {
-                                GroupTitle("Buscar «${query.trim()}» en")
+                                GroupTitle("Buscar «${query.trim()}» en", 20.dp)
                                 placesRow()
                             }
                         }
@@ -867,7 +888,7 @@ private fun HeroCard(
         is Hero.App -> rememberIconColour(hero.app, iconCache)
         is Hero.Hit -> when (val icon = hero.hit.icon) {
             is HitIcon.App -> packages[icon.packageName]?.let { rememberIconColour(it, iconCache) } ?: Slate
-            is HitIcon.Symbol -> icon.symbol.look().second
+            is HitIcon.Symbol -> if (icon.symbol == HitSymbol.SETTING) Slate else icon.symbol.look().second
             is HitIcon.Person -> PersonColours[(icon.name.hashCode() and 0x7fffffff) % PersonColours.size]
         }
     }
@@ -923,7 +944,7 @@ private fun HeroCard(
     }
 }
 
-private val Slate = Color(0xFF4A5B78)
+private val Slate = Color(0xFF3D5C94)
 private val PersonColours = listOf(
     Color(0xFFC23A5E), Color(0xFF7A48C8), Color(0xFF2E67C9), Color(0xFF1C7D74), Color(0xFFB4531F), Color(0xFF8A3E9C)
 )
@@ -1015,7 +1036,7 @@ private fun Filters(groups: List<String>, picked: String?, onPick: (String?) -> 
 }
 
 @Composable
-private fun GroupTitle(text: String) {
+private fun GroupTitle(text: String, start: Dp = 12.dp) {
     Text(
         text = text,
         color = LocalGlassInk.current.copy(alpha = 0.70f),
@@ -1023,7 +1044,7 @@ private fun GroupTitle(text: String) {
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 7.dp)
+        modifier = Modifier.padding(start = start, end = 12.dp, top = 2.dp, bottom = 7.dp)
     )
 }
 
@@ -1226,7 +1247,7 @@ private fun VideoCard(video: WebVideo, onClick: () -> Unit) {
         Spacer(Modifier.height(7.dp))
         Text(
             video.title, color = ink, fontSize = 13.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
-            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis
+            maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         Text(
             video.channel, color = ink.copy(alpha = 0.70f), fontSize = 12.sp,
