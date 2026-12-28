@@ -449,8 +449,9 @@ fun IosIconTile(
                         0f, 0f, 0f, 0.96f, 0f
                     )
                 )
-                sat.timesAssign(scale)
-                ColorFilter.colorMatrix(sat)
+                // Grey first and then the colour; the other way round the colour was washed out again
+                scale.timesAssign(sat)
+                ColorFilter.colorMatrix(scale)
             }
             IconStyle.DARK -> {
                 val dim = ColorMatrix(
