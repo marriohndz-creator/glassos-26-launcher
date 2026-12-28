@@ -149,37 +149,55 @@ fun HapticTouchMenuOverlay(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 7.dp)
             ) {
+                // Reached from the App Library or Spotlight: what the app can do comes first
+                val away = activeTarget.pageIndex == null && !activeTarget.isInDock
+                if (away && activeTarget.shortcuts.isNotEmpty()) {
+                    activeTarget.shortcuts.take(3).forEach { shortcut ->
+                        MenuActionRow(shortcut.label, Icons.Rounded.Bolt, onClick = { onShortcutClick(shortcut) })
+                    }
+                    MenuDivider()
+                }
                 if (onAddToHome != null) {
                     MenuActionRow("Agregar al inicio", Icons.AutoMirrored.Rounded.AddToHomeScreen, onClick = onAddToHome)
-                } else {
+                } else if (!away) {
                     MenuActionRow("Editar inicio", Icons.Rounded.Edit, onClick = onEditHomeScreen)
                 }
-                MenuActionRow(
-                    if (activeTarget.isInDock) "Quitar del Dock" else "Fijar en el Dock",
-                    Icons.Rounded.Dock,
-                    onClick = onToggleDock
-                )
-                if (onRemoveFromFolder != null) {
-                    MenuActionRow("Sacar de la carpeta", Icons.AutoMirrored.Rounded.DriveFileMove, onClick = onRemoveFromFolder)
+                if (away) {
+                    MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
+                    if (!activeTarget.app.isSystemApp) {
+                        MenuActionRow("Desinstalar app", Icons.Rounded.DeleteOutline, MenuRed, onUninstall)
+                    }
                 } else {
-                    MenuActionRow("Mover a carpeta", Icons.Rounded.CreateNewFolder, onClick = onMoveToFolder)
+                    MenuActionRow(
+                        if (activeTarget.isInDock) "Quitar del Dock" else "Fijar en el Dock",
+                        Icons.Rounded.Dock,
+                        onClick = onToggleDock
+                    )
+                    if (onRemoveFromFolder != null) {
+                        MenuActionRow("Sacar de la carpeta", Icons.AutoMirrored.Rounded.DriveFileMove, onClick = onRemoveFromFolder)
+                    } else {
+                        MenuActionRow("Mover a carpeta", Icons.Rounded.CreateNewFolder, onClick = onMoveToFolder)
+                    }
                 }
-                if (onRemoveFromHome != null) {
+                if (onRemoveFromHome != null && !away) {
                     MenuDivider()
                     MenuActionRow("Quitar del inicio", Icons.Rounded.RemoveCircleOutline, MenuRed, onRemoveFromHome)
                 }
 
                 if (expanded) {
                     MenuDivider()
-                    activeTarget.shortcuts.take(4).forEach { shortcut ->
+                    if (away) {
+                        MenuActionRow("Fijar en el Dock", Icons.Rounded.Dock, onClick = onToggleDock)
+                        MenuActionRow("Mover a carpeta", Icons.Rounded.CreateNewFolder, onClick = onMoveToFolder)
+                    } else activeTarget.shortcuts.take(4).forEach { shortcut ->
                         MenuActionRow(shortcut.label, Icons.Rounded.Bolt, onClick = { onShortcutClick(shortcut) })
                     }
                     if (onMoveToNextPage != null) {
                         MenuActionRow("Pasar a otra página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
                     }
-                    MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
+                    if (!away) MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
                     MenuActionRow("Ajustes Cristal 26", Icons.Rounded.Palette, onClick = onOpenLauncherSettings)
-                    if (!activeTarget.app.isSystemApp) {
+                    if (!away && !activeTarget.app.isSystemApp) {
                         MenuActionRow("Desinstalar app", Icons.Rounded.DeleteOutline, MenuRed, onUninstall)
                     }
                 } else {
