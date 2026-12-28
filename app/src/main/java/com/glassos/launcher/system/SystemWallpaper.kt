@@ -46,7 +46,7 @@ object SystemWallpaper {
             val matrix = Matrix().apply {
                 setScale(scale, scale)
                 postTranslate(
-                    (width - source.width * scale) / 2f + FIRST_PAGE_SHIFT_PX,
+                    (width - source.width * scale) / 2f + width * PAGE_SHIFT,
                     (height - source.height * scale) / 2f
                 )
             }
@@ -66,6 +66,9 @@ object SystemWallpaper {
         }
     }
 
-    const val SCALE_BEHIND_APP = 1.08f
-    const val FIRST_PAGE_SHIFT_PX = 30f
+    const val SCALE_IN_FRONT = 1.20f
+    const val SCALE_BEHIND_APP = 1.15f
+
+    /** How far the wallpaper slides either way across the pages, as a fraction of the screen width. */
+    const val PAGE_SHIFT = 0.075f
 }
