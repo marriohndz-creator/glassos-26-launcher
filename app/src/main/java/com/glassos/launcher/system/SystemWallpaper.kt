@@ -8,7 +8,10 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Point
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
+import android.widget.Toast
 import com.glassos.launcher.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,7 +57,13 @@ object SystemWallpaper {
                 .setBitmap(shown, null, false, WallpaperManager.FLAG_SYSTEM)
             shown.recycle()
             true
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { ok ->
+            // The phone may rebuild the screen when its wallpaper changes, so the result is not left to the panel
+            Handler(Looper.getMainLooper()).post {
+                val text = if (ok) "Fondo aplicado al teléfono" else "Tu teléfono no permitió cambiar el fondo"
+                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     const val SCALE_BEHIND_APP = 1.08f
