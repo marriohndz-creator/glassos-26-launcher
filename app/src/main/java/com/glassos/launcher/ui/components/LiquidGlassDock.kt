@@ -1,5 +1,8 @@
 package com.glassos.launcher.ui.components
 
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import android.graphics.Rect
@@ -65,6 +68,8 @@ fun LiquidGlassDockArea(
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     onLongPressApp: (AppInfo, Rect?) -> Unit,
     onRemoveFromDock: (AppInfo) -> Unit,
+    onPillPlaced: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    pillHidden: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -78,6 +83,9 @@ fun LiquidGlassDockArea(
         val showDots = isScrollingPages || !showSearchPill
         LiquidGlassSurface(
             modifier = Modifier
+                // Spotlight draws the pill itself while it stretches into the search bar
+                .graphicsLayer { alpha = if (pillHidden()) 0f else 1f }
+                .onGloballyPositioned { onPillPlaced(it.boundsInRoot()) }
                 .liquidPress(
                     shape = CircleShape,
                     haptic = enableHaptics,

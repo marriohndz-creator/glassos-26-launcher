@@ -1,5 +1,10 @@
 package com.glassos.launcher
 
+import com.glassos.launcher.system.NotificationBadgeStore
+import com.glassos.launcher.ui.spotlight.SearchSource
+import android.widget.Toast
+import android.content.pm.PackageManager
+import android.Manifest
 import com.glassos.launcher.ui.theme.LocalFullEffects
 import com.glassos.launcher.system.HomeReturnTargets
 import android.app.ActivityManager
@@ -138,6 +143,7 @@ class MainActivity : ComponentActivity() {
                         homeReturnTargets = homeReturnTargets,
                         onRequestDefaultLauncher = ::requestDefaultHomeRole,
                         onPickCustomWallpaper = ::launchCustomWallpaperPicker,
+                        onToggleSearchSource = ::toggleSearchSource,
                         onRequestAddAndroidWidget = ::launchAndroidWidgetPicker
                     )
                 }
@@ -168,6 +174,51 @@ class MainActivity : ComponentActivity() {
             // Only pressing Home while already on Home goes to the first page.
             if (wasStopped) homeReturnTargets.handle(intent) else homePressEvents.tryEmit(Unit)
         }
+    }
+
+    private var requestedSource: SearchSource? = null
+    private val searchPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val source = requestedSource ?: return@registerForActivityResult
+        requestedSource = null
+        if (granted) {
+            setSearchSource(source, true)
+        } else if (!shouldShowRequestPermissionRationale(source.permission())) {
+            // Refused for good: only the phone's own settings can turn it back on
+            Toast.makeText(this, "Activa el permiso de ${source.title.lowercase()} en Permisos", Toast.LENGTH_LONG).show()
+            viewModel.openAppInfo(packageName)
+        }
+    }
+
+    private fun SearchSource.permission() =
+        if (this == SearchSource.CALENDAR) Manifest.permission.READ_CALENDAR else Manifest.permission.READ_CONTACTS
+
+    private fun toggleSearchSource(source: SearchSource, enabled: Boolean) {
+        when {
+            !enabled -> setSearchSource(source, false)
+            source == SearchSource.MUSIC -> {
+                setSearchSource(source, true)
+                if (!NotificationBadgeStore.isAccessGranted(this)) {
+                    Toast.makeText(this, "Permite a GlassOS leer las notificaciones de tu música", Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                }
+            }
+            checkSelfPermission(source.permission()) == PackageManager.PERMISSION_GRANTED -> setSearchSource(source, true)
+            else -> {
+                requestedSource = source
+                searchPermissionLauncher.launch(source.permission())
+            }
+        }
+    }
+
+    private fun setSearchSource(source: SearchSource, enabled: Boolean) {
+        when (source) {
+            SearchSource.CONTACTS -> viewModel.updateSettings { it.copy(searchContacts = enabled) }
+            SearchSource.CALENDAR -> viewModel.updateSettings { it.copy(searchCalendar = enabled) }
+            SearchSource.MUSIC -> viewModel.setMusicSearch(enabled)
+        }
+        if (viewModel.uiState.value.isSpotlightOpen) viewModel.loadSearchSources()
     }
 
     private fun launchCustomWallpaperPicker() {

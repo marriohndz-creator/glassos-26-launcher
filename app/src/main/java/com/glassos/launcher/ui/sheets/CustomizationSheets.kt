@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.sheets
 
+import com.glassos.launcher.ui.spotlight.SearchSource
 import android.widget.Toast
 import com.glassos.launcher.system.SystemWallpaper
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -109,7 +110,8 @@ fun CustomizeLauncherOverlay(
     onSetDefaultLauncher: () -> Unit,
     hasLayoutBackup: Boolean,
     onTidyHome: () -> Unit,
-    onRestoreHome: () -> Unit
+    onRestoreHome: () -> Unit,
+    onToggleSearchSource: (SearchSource, Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
@@ -475,6 +477,23 @@ fun CustomizeLauncherOverlay(
                                 }
 
                                 InAppUpdaterCard(context = context)
+
+                                SectionLabel("SPOTLIGHT BUSCA EN")
+                                SettingSwitchRow(
+                                    title = "Contactos",
+                                    checked = settings.searchContacts,
+                                    onCheckedChange = { onToggleSearchSource(SearchSource.CONTACTS, it) }
+                                )
+                                SettingSwitchRow(
+                                    title = "Agenda",
+                                    checked = settings.searchCalendar,
+                                    onCheckedChange = { onToggleSearchSource(SearchSource.CALENDAR, it) }
+                                )
+                                SettingSwitchRow(
+                                    title = "Música que escuchas",
+                                    checked = settings.searchMusic,
+                                    onCheckedChange = { onToggleSearchSource(SearchSource.MUSIC, it) }
+                                )
 
                                 ActionPillButton(
                                     icon = Icons.Rounded.Home,

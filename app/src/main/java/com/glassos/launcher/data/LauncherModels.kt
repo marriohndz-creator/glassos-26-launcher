@@ -114,7 +114,10 @@ data class LauncherSettings(
     /** Off: newly installed apps only appear in the App Library, so Home stays the way the user left it. */
     val newAppsToHome: Boolean = false,
     /** Apps grow out of their icon; off = the previous circular reveal. */
-    val popOpenAnimation: Boolean = true
+    val popOpenAnimation: Boolean = true,
+    val searchContacts: Boolean = false,
+    val searchCalendar: Boolean = false,
+    val searchMusic: Boolean = false
 )
 
 @Serializable
@@ -126,6 +129,8 @@ data class PersistedLayout(
     val hiddenFromHomeKeys: List<String> = emptyList(),
     val recentLaunchedKeys: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
+    /** How often each app is opened, in eight 3-hour slots of the day. Never leaves the phone. */
+    val usage: Map<String, List<Int>> = emptyMap(),
     val settings: LauncherSettings = LauncherSettings(),
     /** 0 = saved before the tidy Home (v1.0.20). See LayoutStore.loadOrCreateDefault. */
     val layoutVersion: Int = 0

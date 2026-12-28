@@ -1,5 +1,9 @@
 package com.glassos.launcher.ui
 
+import android.widget.Toast
+import com.glassos.launcher.search.HitAction
+import com.glassos.launcher.ui.spotlight.LocalSpotlightApps
+import com.glassos.launcher.ui.spotlight.SearchSource
 import androidx.compose.ui.platform.LocalConfiguration
 import com.glassos.launcher.ui.theme.LocalFullEffects
 import com.glassos.launcher.system.SystemWallpaper
@@ -151,6 +155,7 @@ fun LauncherScreen(
     homeReturnTargets: HomeReturnTargets,
     onRequestDefaultLauncher: () -> Unit,
     onPickCustomWallpaper: () -> Unit,
+    onToggleSearchSource: (SearchSource, Boolean) -> Unit,
     onRequestAddAndroidWidget: (Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -325,8 +330,16 @@ fun LauncherScreen(
             }
         }
     }
-    val willOpen by remember { derivedStateOf { spotlightPullPx >= pullThresholdPx } }
-    val showPullBar by remember { derivedStateOf { spotlightPullPx > pullThresholdPx * 0.06f } }
+    // One 0..1 for the whole of Spotlight: the pull moves it with the finger, and opening continues from there
+    val spotlightOpening = remember { Animatable(0f) }
+    LaunchedEffect(state.isSpotlightOpen) {
+        spotlightOpening.animateTo(
+            if (state.isSpotlightOpen) 1f else 0f,
+            if (state.isSpotlightOpen) IosMotion.spotlight() else IosMotion.standard()
+        )
+    }
+    val spotlightProgress = { maxOf(spotlightOpening.value, pullProgress() * 0.55f) }
+    val pillRect = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     val hasBlockingOverlay = state.isSpotlightOpen ||
         state.openFolder != null ||
@@ -579,6 +592,10 @@ fun LauncherScreen(
                                     onDragEnd = {
                                         if (!isNotificationSwipe) {
                                             val shouldOpen = spotlightPullPx >= pullThresholdPx
+                                            if (shouldOpen) {
+                                                val reached = spotlightProgress()
+                                                scope.launch { spotlightOpening.snapTo(reached) }
+                                            }
                                             releasePull()
                                             if (shouldOpen) {
                                                 if (settings.enableHaptics) {
@@ -866,60 +883,14 @@ fun LauncherScreen(
                             viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
                         onRemoveFromDock = { app -> viewModel.toggleDockApp(app.key) },
+                        onPillPlaced = { if (spotlightProgress() < 0.01f) pillRect.value = it },
+                        pillHidden = { spotlightProgress() > 0.002f },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .graphicsLayer {
                                 translationY = dockHidden() * size.height + homeMotion.dockDrop() * 26.dp.toPx()
                             }
                     )
-                }
-            }
-
-            // Spotlight bar while pulling down. Floats above Home: inside the column it pushed the whole
-            // page down at once, and it was blurred together with the icons
-            if (showPullBar && !state.isSpotlightOpen) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 6.dp)
-                        .graphicsLayer {
-                            val pull = pullProgress()
-                            alpha = pull
-                            scaleX = 0.86f + 0.14f * pull
-                            scaleY = 0.86f + 0.14f * pull
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    LiquidGlassSurface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        intensity = 0.74f,
-                        darkBackdrop = true
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (willOpen) "Suelta para abrir Spotlight" else "Desliza para buscar…",
-                                color = Color.White.copy(alpha = 0.82f),
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
                 }
             }
 
@@ -979,29 +950,69 @@ fun LauncherScreen(
             )
 
             // --- OVERLAY 3: SPOTLIGHT SEARCH ---
-            SpotlightOverlay(
-                visible = state.isSpotlightOpen,
-                query = state.spotlightQuery,
-                mathResult = remember(state.spotlightQuery) { state.spotlightMathResult },
-                filteredApps = remember(state.spotlightQuery, state.allApps, state.layout.recentLaunchedKeys) {
-                    state.spotlightFilteredApps
-                },
-                recentSearches = state.layout.recentSearches,
-                iconCache = viewModel.iconCache,
-                iconStyle = settings.iconStyle,
-                tintColor = tintColor,
-                glassIntensity = settings.glassIntensity,
-                badgesByPackage = state.badgesByPackage,
-                enableBadges = settings.enableBadges,
-                enableHaptics = settings.enableHaptics,
-                onQueryChange = { viewModel.updateSpotlightQuery(it) },
-                onRecordSearch = { viewModel.recordSpotlightSearch(it) },
-                onDismiss = { viewModel.closeSpotlight() },
-                onLaunchApp = launchFromIcon,
-                onLongPressApp = { app, rect ->
-                    viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+            val rankedApps = remember(state.spotlightQuery, state.allApps, state.isSpotlightOpen) {
+                viewModel.search.rankApps(state.spotlightQuery, state.allApps, state.layout.usage)
+            }
+            CompositionLocalProvider(
+                LocalSpotlightApps provides remember(state.allApps) {
+                    state.allApps.asReversed().associateBy { it.packageName }
                 }
-            )
+            ) {
+                SpotlightOverlay(
+                    isOpen = state.isSpotlightOpen,
+                    progress = spotlightProgress,
+                    pillRect = { pillRect.value },
+                    query = state.spotlightQuery,
+                    mathResult = remember(state.spotlightQuery) { state.spotlightMathResult },
+                    apps = rankedApps,
+                    // Chosen when it opens; they must not shuffle under the finger
+                    suggestions = remember(state.isSpotlightOpen, state.allApps) {
+                        viewModel.search.suggest(
+                            state.allApps, state.layout.recentLaunchedKeys, state.layout.usage,
+                            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        )
+                    },
+                    hits = state.spotlightHits,
+                    places = remember(state.spotlightQuery, state.allApps) { viewModel.search.places(state.spotlightQuery) },
+                    topShortcuts = remember(rankedApps.firstOrNull()?.first?.packageName, state.spotlightHits) {
+                        rankedApps.firstOrNull()?.first?.let { viewModel.search.shortcutsOf(it.packageName) }.orEmpty()
+                    },
+                    sourcesOff = remember(settings.searchContacts, settings.searchCalendar, settings.searchMusic) {
+                        listOfNotNull(
+                            SearchSource.CONTACTS.takeUnless { settings.searchContacts },
+                            SearchSource.CALENDAR.takeUnless { settings.searchCalendar },
+                            SearchSource.MUSIC.takeUnless { settings.searchMusic }
+                        )
+                    },
+                    recentSearches = state.layout.recentSearches,
+                    iconCache = viewModel.iconCache,
+                    iconStyle = settings.iconStyle,
+                    tintColor = tintColor,
+                    glassIntensity = settings.glassIntensity,
+                    badgesByPackage = state.badgesByPackage,
+                    enableBadges = settings.enableBadges,
+                    enableHaptics = settings.enableHaptics,
+                    onQueryChange = { viewModel.updateSpotlightQuery(it) },
+                    onRecordSearch = { viewModel.recordSpotlightSearch(it) },
+                    onClearRecents = { viewModel.clearRecentSearches() },
+                    onTurnOnSource = { onToggleSearchSource(it, true) },
+                    onRun = { action ->
+                        if (viewModel.runHit(activityContext, action)) {
+                            if (action != HitAction.ToggleTorch) scope.launch {
+                                delay(500)
+                                viewModel.closeSpotlight()
+                            }
+                        } else {
+                            Toast.makeText(activityContext, "Tu teléfono no tiene una app para esto", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { viewModel.closeSpotlight() },
+                    onLaunchApp = launchFromIcon,
+                    onLongPressApp = { app, rect ->
+                        viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+                    }
+                )
+            }
 
             // --- OVERLAY 4: HAPTIC TOUCH APP CONTEXT MENU ---
             HapticTouchMenuOverlay(
@@ -1082,7 +1093,8 @@ fun LauncherScreen(
                 },
                 hasLayoutBackup = state.hasLayoutBackup,
                 onTidyHome = { viewModel.tidyHome() },
-                onRestoreHome = { viewModel.restorePreviousHome() }
+                onRestoreHome = { viewModel.restorePreviousHome() },
+                onToggleSearchSource = onToggleSearchSource
             )
 
             // --- OVERLAY 6: WIDGET GALLERY ---
