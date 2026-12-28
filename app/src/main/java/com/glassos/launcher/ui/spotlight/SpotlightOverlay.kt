@@ -266,7 +266,7 @@ fun SpotlightOverlay(
                 .windowInsetsPadding(ime.union(navigation))
                 .padding(bottom = BarHeight + 20.dp)
                 .graphicsLayer {
-                    val p = ((progress() - 0.30f) / 0.70f).coerceIn(0f, 1.05f)
+                    val p = ((progress() - 0.50f) / 0.50f).coerceIn(0f, 1.05f)
                     alpha = p.coerceAtMost(1f)
                     translationY = (1f - p) * 46.dp.toPx()
                     scaleX = 0.94f + 0.06f * p
@@ -453,7 +453,7 @@ fun SpotlightOverlay(
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .graphicsLayer { alpha = (1f - progress() * 4.5f).coerceIn(0f, 1f) },
+                    .graphicsLayer { alpha = (1f - progress() * 3.2f).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Search, null, tint = Color.White, modifier = Modifier.size(13.dp))
@@ -463,7 +463,7 @@ fun SpotlightOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = ((progress() - 0.25f) * 2.2f).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = ((progress() - 0.40f) * 2.6f).coerceIn(0f, 1f) }
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
