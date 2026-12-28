@@ -1,5 +1,9 @@
 package com.glassos.launcher.viewmodel
 
+import com.glassos.launcher.search.HitKind
+import com.glassos.launcher.search.WebResults
+import com.glassos.launcher.search.WebLookup
+import com.glassos.launcher.search.QuickFacts
 import com.glassos.launcher.system.TorchSwitch
 import com.glassos.launcher.search.SongHistory
 import com.glassos.launcher.search.SearchText
@@ -86,6 +90,7 @@ data class LauncherUiState(
     val isSpotlightOpen: Boolean = false,
     val spotlightQuery: String = "",
     val spotlightHits: List<SearchHit> = emptyList(),
+    val spotlightWeb: WebResults = WebResults(),
     val openFolder: OpenFolderState? = null,
     val openCategoryLibrary: OpenCategoryState? = null,
     val contextMenuTarget: ContextMenuTarget? = null,
@@ -107,6 +112,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     val iconCache = IconCache(application)
     val search = SearchEngine(application)
+    val web = WebLookup(application)
     private val torch = TorchSwitch(application)
     private var searchJob: Job? = null
     private var loadSourcesJob: Job? = null
@@ -274,6 +280,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         isSpotlightOpen = false,
                         spotlightQuery = "",
                         spotlightHits = emptyList(),
+                        spotlightWeb = WebResults(),
                         contextMenuTarget = null,
                         folderMenuTarget = null
                     )
@@ -326,7 +333,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         searchJob?.cancel()
         loadSourcesJob?.cancel()
         search.forget()
-        _uiState.update { it.copy(isSpotlightOpen = false, spotlightQuery = "", spotlightHits = emptyList()) }
+        _uiState.update { it.copy(isSpotlightOpen = false, spotlightQuery = "", spotlightHits = emptyList(), spotlightWeb = WebResults()) }
     }
 
     /** Contacts, calendar and the rest are read when Spotlight opens and dropped when it closes. */
@@ -345,7 +352,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         searchJob = viewModelScope.launch {
             val hits = search.search(query)
             _uiState.update { if (it.spotlightQuery == query) it.copy(spotlightHits = hits) else it }
+            if (!worthAskingTheWeb(query, hits)) return@launch
+            // Only once typing stops: half-written words are nobody else's business
+            delay(700)
+            val found = web.ask(query)
+            _uiState.update { if (it.spotlightQuery == query) it.copy(spotlightWeb = found) else it }
         }
+    }
+
+    private fun worthAskingTheWeb(query: String, hits: List<SearchHit>): Boolean {
+        val state = _uiState.value
+        val q = SearchText.fold(query)
+        if (!state.layout.settings.searchWeb || q.length < 3 || search.isPrivate(hits)) return false
+        if (QuickFacts.money(q, web.localCurrency()) != null || QuickFacts.weatherPlace(q) != null) return true
+        if (QuickAnswers.phone(query) != null || QuickAnswers.convert(q) != null || QuickFacts.passwordLength(q) != null) return false
+        if (state.spotlightMathResult != null || hits.any { it.kind == HitKind.ACTION && it.score >= 1000 }) return false
+        // Looking for an app that is right here
+        return (search.rankApps(query, state.allApps, state.layout.usage).firstOrNull()?.second ?: 0) < 800
+    }
+
+    fun setWebSearch(enabled: Boolean) {
+        if (!enabled) _uiState.update { it.copy(spotlightWeb = WebResults()) }
+        updateSettings { it.copy(searchWeb = enabled) }
+    }
+
+    fun connectYouTube(pasted: String, onResult: (String) -> Unit) {
+        viewModelScope.launch { onResult(web.connectYouTube(pasted) ?: "Listo: YouTube ya aparece en Spotlight") }
     }
 
     fun clearRecentSearches() = updateLayout { it.copy(recentSearches = emptyList()) }

@@ -13,7 +13,7 @@ enum class HitKind(val title: String) {
     SETTING("Ajustes del teléfono")
 }
 
-enum class HitSymbol { ALARM, TIMER, TORCH, PHONE, EVENT, SETTING, MUSIC }
+enum class HitSymbol { ALARM, TIMER, TORCH, PHONE, EVENT, SETTING, MUSIC, TRANSLATE }
 
 @Immutable
 sealed interface HitIcon {

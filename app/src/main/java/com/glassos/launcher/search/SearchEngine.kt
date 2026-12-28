@@ -201,11 +201,21 @@ class SearchEngine(private val context: Context) {
                 )
             )
         }
+        QuickFacts.translation(raw)?.let { text ->
+            val language = if (Locale.getDefault().language == "es") "en" else "es"
+            hits += SearchHit(
+                "act:translate", HitKind.ACTION, "Traducir «$text»", "Google Traductor", 1100, HitIcon.Symbol(HitSymbol.TRANSLATE),
+                HitAction.Open(view("https://translate.google.com/?sl=auto&tl=$language&op=translate&text=" + Uri.encode(text)))
+            )
+        }
         playWords.find(q)?.let {
             val wanted = raw.trim().split(Regex("\\s+"), 2).getOrNull(1).orEmpty()
             if (wanted.length >= 2) hits += playHit(wanted, 1150)
         }
     }
+
+    /** True when the words belong to the user's own people or plans, so they must stay on the phone. */
+    fun isPrivate(hits: List<SearchHit>): Boolean = hits.any { it.kind == HitKind.CONTACT || it.kind == HitKind.EVENT }
 
     private fun playHit(wanted: String, score: Int): SearchHit {
         val spotify = isInstalled(SPOTIFY)

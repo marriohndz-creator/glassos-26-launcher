@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.sheets
 
+import android.net.Uri
+import android.content.ClipboardManager
 import com.glassos.launcher.ui.spotlight.SearchSource
 import android.widget.Toast
 import com.glassos.launcher.system.SystemWallpaper
@@ -111,7 +113,10 @@ fun CustomizeLauncherOverlay(
     hasLayoutBackup: Boolean,
     onTidyHome: () -> Unit,
     onRestoreHome: () -> Unit,
-    onToggleSearchSource: (SearchSource, Boolean) -> Unit
+    onToggleSearchSource: (SearchSource, Boolean) -> Unit,
+    hasYouTubeKey: Boolean,
+    onConnectYouTube: (String, (String) -> Unit) -> Unit,
+    onDisconnectYouTube: () -> Unit
 ) {
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
@@ -494,6 +499,45 @@ fun CustomizeLauncherOverlay(
                                     checked = settings.searchMusic,
                                     onCheckedChange = { onToggleSearchSource(SearchSource.MUSIC, it) }
                                 )
+                                SettingSwitchRow(
+                                    title = "Internet",
+                                    checked = settings.searchWeb,
+                                    onCheckedChange = { onToggleSearchSource(SearchSource.WEB, it) }
+                                )
+                                if (settings.searchWeb) {
+                                    if (hasYouTubeKey) {
+                                        ActionPillButton(
+                                            icon = Icons.Rounded.RestartAlt,
+                                            text = "Quitar clave de YouTube",
+                                            accentColor = Color(0xFFFF9F0A),
+                                            onClick = onDisconnectYouTube
+                                        )
+                                    } else {
+                                        ActionPillButton(
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            text = "Pegar clave de YouTube copiada",
+                                            accentColor = GlassPalette.AccentBlue,
+                                            onClick = {
+                                                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                                    ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+                                                onConnectYouTube(clip) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                                            }
+                                        )
+                                        ActionPillButton(
+                                            icon = Icons.Rounded.Widgets,
+                                            text = "Obtener una clave gratis",
+                                            accentColor = GlassPalette.AccentBlue,
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://console.cloud.google.com/apis/library/youtube.googleapis.com"))
+                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
 
                                 ActionPillButton(
                                     icon = Icons.Rounded.Home,

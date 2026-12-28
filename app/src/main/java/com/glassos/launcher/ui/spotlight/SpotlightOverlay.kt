@@ -1,5 +1,18 @@
 package com.glassos.launcher.ui.spotlight
 
+import java.time.ZonedDateTime
+import java.time.LocalDate
+import java.security.SecureRandom
+import java.net.URL
+import com.glassos.launcher.search.WebWeather
+import com.glassos.launcher.search.WebVideo
+import com.glassos.launcher.search.WebResults
+import com.glassos.launcher.search.WebArticle
+import com.glassos.launcher.search.QuickFacts
+import androidx.compose.material.icons.rounded.Translate
+import android.util.LruCache
+import android.os.PersistableBundle
+import android.content.Intent
 import android.app.Activity
 import android.content.ContextWrapper
 import android.os.Build
@@ -130,7 +143,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Private things Spotlight may look into once the user turns them on. */
-enum class SearchSource(val title: String) { CONTACTS("Contactos"), CALENDAR("Agenda"), MUSIC("Música que escuchas") }
+enum class SearchSource(val title: String) { CONTACTS("Contactos"), CALENDAR("Agenda"), MUSIC("Música que escuchas"), WEB("Internet") }
 
 private val BarHeight = 50.dp
 
@@ -150,6 +163,8 @@ fun SpotlightOverlay(
     apps: List<Pair<AppInfo, Int>>,
     suggestions: List<AppInfo>,
     hits: List<SearchHit>,
+    web: WebResults,
+    webOn: Boolean,
     places: List<SearchPlace>,
     topShortcuts: List<AppShortcutItem>,
     sourcesOff: List<SearchSource>,
@@ -202,9 +217,24 @@ fun SpotlightOverlay(
     }
 
     val conversion = remember(query) { QuickAnswers.convert(SearchText.fold(query)) }
+    val folded = remember(query) { SearchText.fold(query) }
+    val fact = remember(folded) {
+        QuickFacts.date(folded, LocalDate.now()) ?: QuickFacts.clock(folded, ZonedDateTime.now())
+    }
+    val secret = remember(folded) {
+        val random = SecureRandom()
+        QuickFacts.passwordLength(folded)?.let { QuickFacts.password(it) { n -> random.nextInt(n) } }
+    }
+    val needsWeb = !webOn && remember(folded) {
+        QuickFacts.money(folded, "MXN") != null || QuickFacts.weatherPlace(folded) != null
+    }
+    val shownWeb = if (web.query == query) web else WebResults()
     val answer = when {
         conversion != null -> conversion.from to conversion.to
+        fact != null -> fact.question to fact.answer
+        secret != null -> "Contraseña segura" to secret
         mathResult != null -> query.trim() to mathResult
+        web.query == query && web.money != null -> web.money.question to web.money.answer
         else -> null
     }
     val topApp = apps.firstOrNull()
@@ -213,9 +243,13 @@ fun SpotlightOverlay(
     val sections = remember(hits) { hits.groupBy { it.kind }.toList() }
 
     fun copy(text: String) {
-        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-            ?.setPrimaryClip(ClipData.newPlainText("Spotlight", text))
-        Toast.makeText(context, "Copiado: $text", Toast.LENGTH_SHORT).show()
+        val clip = ClipData.newPlainText("Spotlight", text)
+        if (text == secret) clip.description.extras = PersistableBundle().apply {
+            // Keeps the keyboard and the clipboard preview from showing it
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(clip)
+        Toast.makeText(context, if (text == secret) "Contraseña copiada" else "Copiado: $text", Toast.LENGTH_SHORT).show()
     }
 
     fun run(action: HitAction) {
@@ -324,7 +358,8 @@ fun SpotlightOverlay(
                             }
                         }
                         Text(
-                            text = "Se busca solo dentro de tu teléfono.",
+                            text = if (SearchSource.WEB in sourcesOff) "Contactos, agenda y música se buscan solo dentro de tu teléfono. Con Internet, lo que escribes se envía a Wikipedia, YouTube y otros servicios, salvo si coincide con un contacto o una cita."
+                            else "Contactos, agenda y música se buscan solo dentro de tu teléfono.",
                             color = Color.White.copy(alpha = 0.62f),
                             fontSize = 12.sp,
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)
@@ -346,9 +381,9 @@ fun SpotlightOverlay(
                                 Text(
                                     text = answer.second,
                                     color = Color.White,
-                                    fontSize = 32.sp,
+                                    fontSize = if (answer.second.length > 14) 21.sp else 32.sp,
                                     fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -357,6 +392,21 @@ fun SpotlightOverlay(
                                 tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                }
+
+                if (needsWeb) item(key = "needsWeb") {
+                    Pane(glassIntensity, Modifier.animateItem(placementSpec = move)) {
+                        PaneTitle("Para responder esto hace falta internet")
+                        Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
+                            Chip("Activar", icon = Icons.Rounded.Add) { onTurnOnSource(SearchSource.WEB) }
+                        }
+                    }
+                }
+
+                shownWeb.weather?.let { w ->
+                    item(key = "weather") {
+                        Pane(glassIntensity, Modifier.animateItem(placementSpec = move)) { WeatherRow(w) }
                     }
                 }
 
@@ -398,6 +448,42 @@ fun SpotlightOverlay(
                 }
 
                 sections.filter { it.first != leading?.kind }.forEach(hitSection)
+
+                if (shownWeb.videos.isNotEmpty()) item(key = "videos") {
+                    Pane(glassIntensity, Modifier.animateItem(placementSpec = move)) {
+                        PaneTitle("YouTube")
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            shownWeb.videos.forEach { video ->
+                                key(video.id) {
+                                    VideoCard(video) { run(open("https://www.youtube.com/watch?v=" + video.id)) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                shownWeb.article?.let { a ->
+                    item(key = "article") {
+                        Pane(
+                            glassIntensity,
+                            Modifier.animateItem(placementSpec = move).clickable { run(open(a.url)) }
+                        ) { ArticleRow(a) }
+                    }
+                }
+
+                shownWeb.notice?.let { text ->
+                    item(key = "notice") {
+                        Text(
+                            text, color = Color.White.copy(alpha = 0.7f), fontSize = 12.5.sp,
+                            modifier = Modifier.animateItem(placementSpec = move).padding(horizontal = 16.dp)
+                        )
+                    }
+                }
 
                 item(key = "places") {
                     Pane(glassIntensity, Modifier.animateItem(placementSpec = move)) {
@@ -698,6 +784,85 @@ private fun AppTile(
     )
 }
 
+private fun open(address: String) = HitAction.Open(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+
+@Composable
+private fun WeatherRow(w: WebWeather) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                w.place, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Text(w.sky, color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp)
+            Text("Máx ${w.high}°  Mín ${w.low}°", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+        }
+        Text("${w.now}°", color = Color.White, fontSize = 46.sp, fontWeight = FontWeight.Light)
+    }
+}
+
+@Composable
+private fun ArticleRow(a: WebArticle) {
+    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Wikipedia", color = Color.White.copy(alpha = 0.66f), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                a.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                a.summary, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 19.sp,
+                maxLines = 4, overflow = TextOverflow.Ellipsis
+            )
+        }
+        a.image?.let {
+            Spacer(Modifier.width(12.dp))
+            RemoteImage(it, Modifier.size(76.dp).clip(RoundedCornerShape(14.dp)))
+        }
+    }
+}
+
+@Composable
+private fun VideoCard(video: WebVideo, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(196.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
+        RemoteImage(video.thumbnail, Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.height(7.dp))
+        Text(
+            video.title, color = Color.White, fontSize = 13.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
+            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            video.channel, color = Color.White.copy(alpha = 0.66f), fontSize = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** A few pictures kept in memory, so typing one more letter does not download them again. */
+private val pictures = LruCache<String, ImageBitmap>(24)
+
+@Composable
+private fun RemoteImage(address: String, modifier: Modifier) {
+    val picture by produceState(pictures.get(address), address) {
+        if (value == null) value = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = URL(address).openConnection().apply {
+                    connectTimeout = 5_000
+                    readTimeout = 6_000
+                    setRequestProperty("User-Agent", "GlassOS26 (https://github.com/marriohndz-creator/glassos-26-launcher)")
+                }
+                c.getInputStream().use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+            }.getOrNull()
+        }?.also { pictures.put(address, it) }
+    }
+    Box(modifier.background(Color.White.copy(alpha = 0.12f))) {
+        picture?.let { Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+    }
+}
+
 /** Resolves package names into the apps the launcher already knows. */
 val LocalSpotlightApps = androidx.compose.runtime.staticCompositionLocalOf<Map<String, AppInfo>> { emptyMap() }
 
@@ -765,6 +930,7 @@ private fun SymbolTile(symbol: HitSymbol) {
         HitSymbol.PHONE -> Icons.Rounded.Call to Color(0xFF30B350)
         HitSymbol.EVENT -> Icons.Rounded.Event to Color(0xFFFF453A)
         HitSymbol.SETTING -> Icons.Rounded.Settings to Color(0xFF7C7C84)
+        HitSymbol.TRANSLATE -> Icons.Rounded.Translate to Color(0xFF2F7CF6)
         HitSymbol.MUSIC -> Icons.Rounded.MusicNote to Color(0xFFFF375F)
     }
     Box(

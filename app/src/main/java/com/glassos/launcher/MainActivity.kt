@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
     private fun toggleSearchSource(source: SearchSource, enabled: Boolean) {
         when {
             !enabled -> setSearchSource(source, false)
+            source == SearchSource.WEB -> setSearchSource(source, true)
             source == SearchSource.MUSIC -> {
                 setSearchSource(source, true)
                 if (!NotificationBadgeStore.isAccessGranted(this)) {
@@ -217,6 +218,7 @@ class MainActivity : ComponentActivity() {
             SearchSource.CONTACTS -> viewModel.updateSettings { it.copy(searchContacts = enabled) }
             SearchSource.CALENDAR -> viewModel.updateSettings { it.copy(searchCalendar = enabled) }
             SearchSource.MUSIC -> viewModel.setMusicSearch(enabled)
+            SearchSource.WEB -> viewModel.setWebSearch(enabled)
         }
         if (viewModel.uiState.value.isSpotlightOpen) viewModel.loadSearchSources()
     }

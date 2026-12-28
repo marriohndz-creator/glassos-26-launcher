@@ -117,7 +117,8 @@ data class LauncherSettings(
     val popOpenAnimation: Boolean = true,
     val searchContacts: Boolean = false,
     val searchCalendar: Boolean = false,
-    val searchMusic: Boolean = false
+    val searchMusic: Boolean = false,
+    val searchWeb: Boolean = false
 )
 
 @Serializable

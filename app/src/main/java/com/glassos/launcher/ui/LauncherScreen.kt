@@ -978,15 +978,18 @@ fun LauncherScreen(
                         )
                     },
                     hits = state.spotlightHits,
+                    web = state.spotlightWeb,
+                    webOn = settings.searchWeb,
                     places = remember(state.spotlightQuery, state.allApps) { viewModel.search.places(state.spotlightQuery) },
                     topShortcuts = remember(rankedApps.firstOrNull()?.first?.packageName, state.spotlightHits) {
                         rankedApps.firstOrNull()?.first?.let { viewModel.search.shortcutsOf(it.packageName) }.orEmpty()
                     },
-                    sourcesOff = remember(settings.searchContacts, settings.searchCalendar, settings.searchMusic) {
+                    sourcesOff = remember(settings.searchContacts, settings.searchCalendar, settings.searchMusic, settings.searchWeb) {
                         listOfNotNull(
                             SearchSource.CONTACTS.takeUnless { settings.searchContacts },
                             SearchSource.CALENDAR.takeUnless { settings.searchCalendar },
-                            SearchSource.MUSIC.takeUnless { settings.searchMusic }
+                            SearchSource.MUSIC.takeUnless { settings.searchMusic },
+                            SearchSource.WEB.takeUnless { settings.searchWeb }
                         )
                     },
                     recentSearches = state.layout.recentSearches,
@@ -1099,7 +1102,10 @@ fun LauncherScreen(
                 hasLayoutBackup = state.hasLayoutBackup,
                 onTidyHome = { viewModel.tidyHome() },
                 onRestoreHome = { viewModel.restorePreviousHome() },
-                onToggleSearchSource = onToggleSearchSource
+                onToggleSearchSource = onToggleSearchSource,
+                hasYouTubeKey = viewModel.web.hasYouTubeKey.collectAsStateWithLifecycle().value,
+                onConnectYouTube = { pasted, done -> viewModel.connectYouTube(pasted, done) },
+                onDisconnectYouTube = { viewModel.web.disconnectYouTube() }
             )
 
             // --- OVERLAY 6: WIDGET GALLERY ---
