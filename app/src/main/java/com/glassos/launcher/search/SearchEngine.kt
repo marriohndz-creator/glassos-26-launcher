@@ -53,8 +53,12 @@ class SearchEngine(private val context: Context) {
     fun canRead(permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    /** Hidden apps are not offered anywhere. */
+    @Volatile
+    var hiddenPackages: Set<String> = emptySet()
+
     fun isInstalled(packageName: String): Boolean =
-        context.packageManager.getLaunchIntentForPackage(packageName) != null
+        packageName !in hiddenPackages && context.packageManager.getLaunchIntentForPackage(packageName) != null
 
     // ---- Apps: answered at once, on every letter ----
 

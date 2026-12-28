@@ -22,7 +22,10 @@ import android.view.View
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.glassos.launcher.data.AppCategory
+import com.glassos.launcher.data.LibraryCategory
+import com.glassos.launcher.data.LibraryPlan
+import com.glassos.launcher.system.UnusedApps
+import com.glassos.launcher.system.UnusedReport
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.AppRepository
 import com.glassos.launcher.data.AppShortcutItem
@@ -73,16 +76,22 @@ data class OpenFolderState(
 
 @Immutable
 data class OpenCategoryState(
-    val title: String,
+    val id: String,
     val sourceBounds: Rect? = null
 )
+
+enum class LibraryPanel { HIDDEN, UNUSED }
+
+/** Naming a category: a new one when [id] is null, which takes [withApp] in. */
+@Immutable
+data class CategoryEdit(val id: String?, val withApp: String? = null)
 
 @Immutable
 data class LauncherUiState(
     val isLoaded: Boolean = false,
     val appsByKey: Map<String, AppInfo> = emptyMap(),
+    /** Everything except the hidden apps, which only [appsByKey] knows about. */
     val allApps: List<AppInfo> = emptyList(),
-    val categorizedApps: List<Pair<AppCategory, List<AppInfo>>> = emptyList(),
     val installedIconPacks: List<com.glassos.launcher.data.InstalledIconPack> = emptyList(),
     val layout: PersistedLayout = PersistedLayout(),
     val badgesByPackage: Map<String, Int> = emptyMap(),
@@ -99,6 +108,9 @@ data class LauncherUiState(
     val isSettingsOpen: Boolean = false,
     val editingNoteWidgetId: String? = null,
     val folderPickerAppKey: String? = null,
+    val categoryPickerAppKey: String? = null,
+    val categoryEdit: CategoryEdit? = null,
+    val libraryPanel: LibraryPanel? = null,
     val hasLayoutBackup: Boolean = false
 ) {
     val spotlightMathResult: String?
@@ -222,18 +234,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         packs: List<com.glassos.launcher.data.InstalledIconPack> = _uiState.value.installedIconPacks
     ) {
         val byKey = apps.associateBy { it.key }
-        val categorized = apps
-            .groupBy { it.category }
-            .entries
-            .sortedBy { it.key.order }
-            .map { it.key to it.value }
+        val hidden = layout.library.hidden.toSet()
+        val shown = if (hidden.isEmpty()) apps else apps.filter { it.key !in hidden }
+        search.hiddenPackages = apps.filter { it.key in hidden }.mapTo(HashSet()) { it.packageName }
+            .apply { removeAll(shown.mapTo(HashSet()) { it.packageName }) }
 
         _uiState.update {
             it.copy(
                 isLoaded = true,
                 appsByKey = byKey,
-                allApps = apps,
-                categorizedApps = categorized,
+                allApps = shown,
                 installedIconPacks = packs,
                 layout = layout
             )
@@ -271,7 +281,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 delay(900)
                 searchJob?.cancel()
                 search.forget()
-                updateLayout { current ->
+                // A hidden app leaves no trace in the suggestions
+                if (app.key !in _uiState.value.layout.library.hidden) updateLayout { current ->
                     val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
                     current.copy(recentLaunchedKeys = updatedRecents, usage = current.usage.withOpening(app.key))
                 }
@@ -434,10 +445,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(openFolder = null) }
     }
 
-    fun openLibraryCategory(title: String?, sourceBounds: Rect? = null) {
+    fun openLibraryCategory(id: String?, sourceBounds: Rect? = null) {
         _uiState.update {
             it.copy(
-                openCategoryLibrary = title?.let { OpenCategoryState(it, sourceBounds) }
+                openCategoryLibrary = id?.let { OpenCategoryState(it, sourceBounds) }
             )
         }
     }
@@ -521,7 +532,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         return when {
             s.editingNoteWidgetId != null -> { setEditingNoteWidget(null); true }
             s.folderPickerAppKey != null -> { openFolderPickerForApp(null); true }
+            s.categoryEdit != null -> { editCategory(null); true }
+            s.categoryPickerAppKey != null -> { pickCategoryFor(null); true }
             s.contextMenuTarget != null -> { dismissContextMenu(); true }
+            s.libraryPanel != null -> { openLibraryPanel(null); true }
             s.folderMenuTarget != null -> { dismissFolderContextMenu(); true }
             s.isWidgetGalleryOpen -> { setWidgetGalleryOpen(false); true }
             s.isSettingsOpen -> { setSettingsOpen(false); true }
@@ -778,6 +792,99 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // --- App Library: own categories, hidden apps, unused apps ---
+
+    private fun updateLibrary(transform: (LibraryPlan) -> LibraryPlan) =
+        updateLayout { it.copy(library = transform(it.library)) }
+
+    fun pickCategoryFor(appKey: String?) {
+        _uiState.update { it.copy(categoryPickerAppKey = appKey, contextMenuTarget = null) }
+    }
+
+    fun editCategory(edit: CategoryEdit?) {
+        _uiState.update { it.copy(categoryEdit = edit, categoryPickerAppKey = null) }
+    }
+
+    fun moveToCategory(appKey: String, categoryId: String) {
+        val own = _uiState.value.appsByKey[appKey]?.category?.name
+        updateLibrary { it.copy(placed = if (categoryId == own) it.placed - appKey else it.placed + (appKey to categoryId)) }
+        pickCategoryFor(null)
+    }
+
+    /** An empty name gives a built-in category its original one back. */
+    fun saveCategory(edit: CategoryEdit, name: String) {
+        val clean = name.trim()
+        updateLibrary { plan ->
+            when {
+                edit.id == null -> {
+                    val id = "own:" + UUID.randomUUID()
+                    plan.copy(
+                        custom = plan.custom + LibraryCategory(id, clean.ifEmpty { "Mi categoría" }),
+                        placed = if (edit.withApp == null) plan.placed else plan.placed + (edit.withApp to id)
+                    )
+                }
+                plan.custom.any { it.id == edit.id } ->
+                    plan.copy(custom = plan.custom.map { if (it.id == edit.id && clean.isNotEmpty()) it.copy(name = clean) else it })
+                clean.isEmpty() -> plan.copy(names = plan.names - edit.id)
+                else -> plan.copy(names = plan.names + (edit.id to clean))
+            }
+        }
+        editCategory(null)
+    }
+
+    /** Its apps go back to where they came from. */
+    fun deleteCategory(id: String) {
+        updateLibrary { plan ->
+            plan.copy(custom = plan.custom.filter { it.id != id }, placed = plan.placed.filterValues { it != id })
+        }
+        editCategory(null)
+    }
+
+    fun setAppHidden(appKey: String, hide: Boolean) {
+        val current = _uiState.value.layout
+        val library = current.library.copy(
+            hidden = if (hide) (current.library.hidden + appKey).distinct() else current.library.hidden - appKey
+        )
+        val next = if (!hide) current.copy(library = library) else layoutStore.reflowPages(
+            current.copy(
+                library = library,
+                pages = removeAppFromPages(current.pages, appKey),
+                dockAppKeys = current.dockAppKeys - appKey,
+                recentLaunchedKeys = current.recentLaunchedKeys - appKey,
+                usage = current.usage - appKey
+            )
+        )
+        updateAppState(_uiState.value.appsByKey.values.toList(), next)
+        schedulePersist()
+        _uiState.update {
+            it.copy(contextMenuTarget = null, openFolder = null, libraryPanel = it.libraryPanel.takeIf { _ -> library.hidden.isNotEmpty() })
+        }
+    }
+
+    fun openLibraryPanel(panel: LibraryPanel?) {
+        _uiState.update { it.copy(libraryPanel = panel) }
+        if (panel == LibraryPanel.UNUSED) refreshUnused(force = true)
+    }
+
+    private val unusedApps = UnusedApps(application)
+    private val _unused = MutableStateFlow(UnusedReport())
+    val unused: StateFlow<UnusedReport> = _unused.asStateFlow()
+    private var unusedJob: Job? = null
+    private var unusedReadAt = 0L
+
+    /** Reads how long ago each app was used, at most every half hour unless the list itself is open. */
+    fun refreshUnused(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && unusedReadAt > 0 && now - unusedReadAt < 30 * 60_000L) return
+        unusedReadAt = now
+        unusedJob?.cancel()
+        unusedJob = viewModelScope.launch {
+            val state = _uiState.value
+            val widgets = state.layout.widgets.mapNotNull { it.appWidgetId }
+            _unused.value = unusedApps.read(state.allApps, widgets, setOfNotNull(state.layout.settings.iconPackPackage))
+        }
+    }
+
     // --- Widgets ---
 
     fun addWidget(type: BuiltInWidgetType, size: WidgetSize, pageIndex: Int) {
@@ -867,7 +974,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val saved = layoutStore.loadBackup() ?: return@launch
             val before = _uiState.value.layout
-            val apps = _uiState.value.allApps
+            val apps = _uiState.value.appsByKey.values.toList()
             if (apps.isEmpty()) return@launch
             layoutStore.saveBackup(before)
             val settings = before.settings.copy(
@@ -877,7 +984,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
             applyWholeLayout(
                 layoutStore.reconcileWithInstalledApps(
-                    saved.copy(settings = settings, layoutVersion = LayoutStore.LAYOUT_VERSION),
+                    // The App Library is not part of the screen being restored
+                    saved.copy(
+                        settings = settings, library = before.library, layoutVersion = LayoutStore.LAYOUT_VERSION
+                    ),
                     apps,
                     dockPackages
                 )

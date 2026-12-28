@@ -93,6 +93,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -122,6 +123,12 @@ import com.glassos.launcher.ui.components.LocalOutgoingIconKey
 import com.glassos.launcher.ui.components.LocalSystemSnapshot
 import com.glassos.launcher.ui.home.HomePageGrid
 import com.glassos.launcher.ui.library.AppLibraryPage
+import com.glassos.launcher.ui.library.CategoryEditorOverlay
+import com.glassos.launcher.ui.library.CategoryPickerOverlay
+import com.glassos.launcher.ui.library.HiddenAppsOverlay
+import com.glassos.launcher.ui.library.LibraryGroup
+import com.glassos.launcher.ui.library.UnusedAppsOverlay
+import com.glassos.launcher.ui.library.libraryCategories
 import com.glassos.launcher.ui.library.libraryGroups
 import com.glassos.launcher.ui.library.ExpandedCategoryOverlay
 import com.glassos.launcher.ui.sheets.CustomizeLauncherOverlay
@@ -133,7 +140,9 @@ import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.LiquidGlassKind
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
+import com.glassos.launcher.viewmodel.CategoryEdit
 import com.glassos.launcher.viewmodel.LauncherViewModel
+import com.glassos.launcher.viewmodel.LibraryPanel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -157,7 +166,11 @@ fun LauncherScreen(
     onRequestDefaultLauncher: () -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onToggleSearchSource: (SearchSource, Boolean) -> Unit,
-    onRequestAddAndroidWidget: (Int) -> Unit
+    onRequestAddAndroidWidget: (Int) -> Unit,
+    hasPhoneLock: () -> Boolean,
+    onOpenHiddenApps: () -> Unit,
+    onGrantUsageAccess: () -> Unit,
+    onUninstallApps: (List<AppInfo>) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val snapshot by rememberSystemSnapshot()
@@ -352,12 +365,18 @@ fun LauncherScreen(
         state.isWidgetGalleryOpen ||
         state.isSettingsOpen ||
         state.folderPickerAppKey != null ||
+        state.categoryPickerAppKey != null ||
+        state.categoryEdit != null ||
+        state.libraryPanel != null ||
         state.editingNoteWidgetId != null
 
     // Notice state.isSettingsOpen is excluded so Cristal 26 provides a crystal-clear LIVE preview above the sheet!
     val hasBlurringOverlay = state.isSpotlightOpen ||
         state.isWidgetGalleryOpen ||
         state.folderPickerAppKey != null ||
+        state.categoryPickerAppKey != null ||
+        state.categoryEdit != null ||
+        state.libraryPanel != null ||
         state.editingNoteWidgetId != null
 
     // Smoothly return to Page 0 when pressing Home button/gesture while already on Launcher
@@ -367,6 +386,8 @@ fun LauncherScreen(
             viewModel.handleBackPress()
             viewModel.closeSpotlight()
             viewModel.closeFolder()
+            viewModel.editCategory(null)
+            viewModel.openLibraryPanel(null)
             viewModel.setJiggleMode(false)
             if (pagerState.currentPage != 0) {
                 pagerState.animateScrollToPage(0, animationSpec = IosMotion.fluid())
@@ -455,11 +476,23 @@ fun LauncherScreen(
     // The system animates the app window out of the icon; Home recedes behind it at the same time
     val launchJob = remember { mutableStateOf<Job?>(null) }
     // ---- App Library ----
-    val libraryGroups = remember(state.categorizedApps, state.badgesByPackage, state.layout.usage, settings.enableBadges) {
+    val library = state.layout.library
+    val libraryCategories = remember(state.allApps, library, state.layout.usage) {
+        libraryCategories(state.allApps, library, state.layout.usage)
+    }
+    val libraryGroups = remember(libraryCategories, state.badgesByPackage, settings.enableBadges) {
         libraryGroups(
-            state.categorizedApps, state.allApps,
-            if (settings.enableBadges) state.badgesByPackage else emptyMap(), state.layout.usage
+            libraryCategories, state.allApps, if (settings.enableBadges) state.badgesByPackage else emptyMap()
         )
+    }
+    val hiddenApps = remember(library.hidden, state.appsByKey) { library.hidden.mapNotNull { state.appsByKey[it] } }
+    val unusedFound by viewModel.unused.collectAsState()
+    val unused = remember(unusedFound, state.allApps) {
+        val here = state.allApps.mapTo(HashSet()) { it.key }
+        unusedFound.copy(apps = unusedFound.apps.filter { it.app.key in here })
+    }
+    LaunchedEffect(pagerState.settledPage, homePageCount) {
+        if (pagerState.settledPage == homePageCount) viewModel.refreshUnused()
     }
     val launcherSince = remember {
         runCatching { activityContext.packageManager.getPackageInfo(activityContext.packageName, 0).firstInstallTime }.getOrDefault(0L)
@@ -866,6 +899,9 @@ fun LauncherScreen(
                         } else {
                             AppLibraryPage(
                                 groups = libraryGroups,
+                                categories = libraryCategories,
+                                hiddenCount = hiddenApps.size,
+                                unused = unused,
                                 allApps = state.allApps,
                                 usage = state.layout.usage,
                                 // Looked up again on every visit: the hour may have changed
@@ -890,7 +926,12 @@ fun LauncherScreen(
                                 onLongPressApp = { app, rect ->
                                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                                 },
-                                onExpandGroup = { title, rect -> viewModel.openLibraryCategory(title, rect) },
+                                onExpandGroup = { id, rect -> viewModel.openLibraryCategory(id, rect) },
+                                onMoveApp = { app, id -> viewModel.moveToCategory(app.key, id) },
+                                onPickCategory = { viewModel.pickCategoryFor(it.key) },
+                                onEditCategory = { viewModel.editCategory(it) },
+                                onOpenHidden = onOpenHiddenApps,
+                                onOpenUnused = { viewModel.openLibraryPanel(LibraryPanel.UNUSED) },
                                 onRun = { action ->
                                     if (!viewModel.runHit(activityContext, action)) {
                                         Toast.makeText(activityContext, "Tu teléfono no tiene una app para esto", Toast.LENGTH_SHORT).show()
@@ -968,9 +1009,13 @@ fun LauncherScreen(
 
             // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY ---
             val openCat = state.openCategoryLibrary
-            val categoryApps = libraryGroups.firstOrNull { it.title == openCat?.title }?.apps.orEmpty()
+            // Still filled while it shrinks back into its square
+            val lastGroup = remember { arrayOfNulls<LibraryGroup>(1) }
+            val openGroup = libraryGroups.firstOrNull { it.id == openCat?.id }
+            if (openGroup != null) lastGroup[0] = openGroup
+            val categoryApps = lastGroup[0]?.apps.orEmpty()
             ExpandedCategoryOverlay(
-                title = openCat?.title,
+                title = openGroup?.title,
                 newApps = newApps,
                 sourceBounds = openCat?.sourceBounds,
                 apps = categoryApps,
@@ -1051,6 +1096,42 @@ fun LauncherScreen(
                 }
             )
 
+            // --- OVERLAY 3b: HIDDEN AND UNUSED APPS ---
+            HiddenAppsOverlay(
+                visible = state.libraryPanel == LibraryPanel.HIDDEN,
+                apps = hiddenApps,
+                hasLock = remember(state.libraryPanel) { hasPhoneLock() },
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity,
+                enableHaptics = settings.enableHaptics,
+                onDismiss = { viewModel.openLibraryPanel(null) },
+                onLaunchApp = launchFromIcon,
+                onLongPressApp = { app, rect ->
+                    viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+                }
+            )
+            UnusedAppsOverlay(
+                visible = state.libraryPanel == LibraryPanel.UNUSED,
+                report = unused,
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity,
+                onDismiss = { viewModel.openLibraryPanel(null) },
+                onGrant = onGrantUsageAccess,
+                onUninstall = onUninstallApps
+            )
+
+            // The keyboard is another window and would cover the menu of an app found by searching
+            LaunchedEffect(state.contextMenuTarget != null) {
+                val window = (activityContext as? Activity)?.window
+                if (state.contextMenuTarget != null && window != null) {
+                    WindowInsetsControllerCompat(window, view).hide(WindowInsetsCompat.Type.ime())
+                }
+            }
+
             // --- OVERLAY 4: HAPTIC TOUCH APP CONTEXT MENU ---
             HapticTouchMenuOverlay(
                 target = state.contextMenuTarget,
@@ -1087,6 +1168,21 @@ fun LauncherScreen(
                     if (!t.isOnHomeScreen) {
                         { viewModel.addAppToHome(t.app.key, clampedHomePage) }
                     } else null
+                },
+                onMoveToCategory = { state.contextMenuTarget?.let { viewModel.pickCategoryFor(it.app.key) } },
+                isHidden = state.contextMenuTarget?.app?.key.let { key ->
+                    // The menu outlives its target while it closes
+                    val last = remember { mutableStateOf(false) }
+                    if (key != null) last.value = key in library.hidden
+                    last.value
+                },
+                onSetHidden = { hide ->
+                    state.contextMenuTarget?.let {
+                        viewModel.setAppHidden(it.app.key, hide)
+                        if (hide) Toast.makeText(
+                            activityContext, "${it.app.label} está en Apps ocultas, al final de la biblioteca", Toast.LENGTH_LONG
+                        ).show()
+                    }
                 },
                 onOpenLauncherSettings = { viewModel.setSettingsOpen(true) },
                 onAppInfo = {
@@ -1156,6 +1252,23 @@ fun LauncherScreen(
                         viewModel.moveAppToFolder(key, folderId, newName)
                     }
                 }
+            )
+
+            CategoryPickerOverlay(
+                app = state.categoryPickerAppKey?.let { state.appsByKey[it] },
+                groups = libraryCategories,
+                onDismiss = { viewModel.pickCategoryFor(null) },
+                onPick = { group -> state.categoryPickerAppKey?.let { viewModel.moveToCategory(it, group.id) } },
+                onCreate = { viewModel.editCategory(CategoryEdit(null, state.categoryPickerAppKey)) }
+            )
+            CategoryEditorOverlay(
+                edit = state.categoryEdit,
+                currentName = libraryCategories.firstOrNull { it.id == state.categoryEdit?.id }?.title.orEmpty(),
+                isOwn = library.custom.any { it.id == state.categoryEdit?.id },
+                isRenamed = state.categoryEdit?.id in library.names,
+                onDismiss = { viewModel.editCategory(null) },
+                onSave = { name -> state.categoryEdit?.let { viewModel.saveCategory(it, name) } },
+                onDelete = { state.categoryEdit?.id?.let { viewModel.deleteCategory(it) } }
             )
 
             val editingWidget = remember(state.editingNoteWidgetId, state.layout.widgets) {

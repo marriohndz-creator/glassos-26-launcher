@@ -7,6 +7,10 @@ import android.content.pm.PackageManager
 import android.Manifest
 import com.glassos.launcher.ui.theme.LocalFullEffects
 import com.glassos.launcher.system.HomeReturnTargets
+import com.glassos.launcher.system.OwnerCheck
+import com.glassos.launcher.data.AppInfo
+import com.glassos.launcher.viewmodel.LibraryPanel
+import android.net.Uri
 import android.app.ActivityManager
 import android.os.Build
 import android.app.Activity
@@ -23,6 +27,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.lifecycleScope
 import com.glassos.launcher.data.WidgetSize
@@ -144,7 +149,13 @@ class MainActivity : ComponentActivity() {
                         onRequestDefaultLauncher = ::requestDefaultHomeRole,
                         onPickCustomWallpaper = ::launchCustomWallpaperPicker,
                         onToggleSearchSource = ::toggleSearchSource,
-                        onRequestAddAndroidWidget = ::launchAndroidWidgetPicker
+                        onRequestAddAndroidWidget = ::launchAndroidWidgetPicker,
+                        hasPhoneLock = { ownerCheck.hasLock },
+                        onOpenHiddenApps = {
+                            ownerCheck.ask("Apps ocultas") { viewModel.openLibraryPanel(LibraryPanel.HIDDEN) }
+                        },
+                        onGrantUsageAccess = ::openUsageAccess,
+                        onUninstallApps = ::uninstallOneByOne
                     )
                 }
             }
@@ -154,6 +165,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         wasStopped = false
+        // Back from giving the permission
+        if (viewModel.uiState.value.libraryPanel == LibraryPanel.UNUSED) viewModel.refreshUnused(force = true)
     }
 
     override fun onStart() {
@@ -164,6 +177,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         wasStopped = true
+        // Hidden apps ask for the lock again every time
+        if (viewModel.uiState.value.libraryPanel == LibraryPanel.HIDDEN) viewModel.openLibraryPanel(null)
         widgetHostManager.stopListening()
     }
 
@@ -173,6 +188,40 @@ class MainActivity : ComponentActivity() {
             // Coming back from an app keeps the page it was opened from, so it can land in its icon.
             // Only pressing Home while already on Home goes to the first page.
             if (wasStopped) homeReturnTargets.handle(intent) else homePressEvents.tryEmit(Unit)
+        }
+    }
+
+    private val pinLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { ownerCheck.onPinResult(it.resultCode == Activity.RESULT_OK) }
+    private val ownerCheck: OwnerCheck = OwnerCheck(this) { pinLauncher.launch(it) }
+
+    private fun openUsageAccess() {
+        val settings = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        // Some phones open the launcher's own switch; the rest, the whole list
+        runCatching { startActivity(Intent(settings).setData(Uri.fromParts("package", packageName, null))) }
+            .recoverCatching { startActivity(settings) }
+            .onFailure { Toast.makeText(this, "Búscalo en Ajustes: Acceso de uso", Toast.LENGTH_LONG).show() }
+    }
+
+    // Android confirms every uninstall by itself, so they go one after the other
+    private val toUninstall = ArrayDeque<String>()
+    private val uninstallLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { uninstallNext() }
+
+    private fun uninstallOneByOne(apps: List<AppInfo>) {
+        toUninstall.clear()
+        toUninstall.addAll(apps.map { it.packageName })
+        uninstallNext()
+    }
+
+    private fun uninstallNext() {
+        val next = toUninstall.removeFirstOrNull() ?: return viewModel.refreshUnused(force = true)
+        runCatching {
+            uninstallLauncher.launch(
+                Intent(Intent.ACTION_DELETE, Uri.fromParts("package", next, null)).putExtra(Intent.EXTRA_RETURN_RESULT, true)
+            )
         }
     }
 
