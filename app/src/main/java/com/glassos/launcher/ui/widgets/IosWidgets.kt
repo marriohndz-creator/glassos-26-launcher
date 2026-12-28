@@ -191,7 +191,7 @@ private fun RealAndroidWidgetCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.16f))
+            // No shadow: many widgets are see-through and it showed as a grey frame
             .clip(shape)
     ) {
         if (hostManager != null && appWidgetId != null) {

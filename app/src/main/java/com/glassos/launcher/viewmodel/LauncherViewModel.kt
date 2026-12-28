@@ -367,7 +367,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 isJiggleMode = enabled,
-                canUndo = false,
+                canUndo = enabled && undoSteps.isNotEmpty(),
                 contextMenuTarget = null,
                 folderMenuTarget = null
             )
