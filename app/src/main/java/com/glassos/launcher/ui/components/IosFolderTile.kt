@@ -147,7 +147,7 @@ fun IosFolderTile(
                     onClick(placed.rootRect())
                 },
                 onLongClick = {
-                    if (enableHaptics) {
+                    if (enableHaptics && !isJiggleMode) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
                     onLongClick(placed.rootRect())

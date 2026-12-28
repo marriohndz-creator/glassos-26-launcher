@@ -1044,7 +1044,7 @@ fun LauncherScreen(
                             if (state.isJiggleMode) drag.choose(app.key) else launchFromIcon(app, rect)
                         },
                         onLongPressApp = { app, rect ->
-                            viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
+                            if (!state.isJiggleMode) viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
                         onRemoveFromDock = { app -> viewModel.toggleDockApp(app.key) },
                         onPillPlaced = { if (spotlightProgress() < 0.01f) pillRect.value = it },

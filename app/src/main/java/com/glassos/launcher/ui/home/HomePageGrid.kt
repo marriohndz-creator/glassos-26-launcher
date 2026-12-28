@@ -174,7 +174,8 @@ fun HomePageGrid(
                                 isChosen = app.key in drag.chosen,
                                 enableHaptics = settings.enableHaptics,
                                 onClick = { rect -> if (isJiggleMode) drag.choose(app.key) else onLaunchApp(app, rect) },
-                                onLongClick = { rect -> onLongPressApp(app, rect) },
+                                // While editing, holding lifts it instead
+                                onLongClick = { rect -> if (!isJiggleMode) onLongPressApp(app, rect) },
                                 onRemoveInJiggle = if (isJiggleMode) {
                                     { rect -> onRemoveAppInJiggle(app, rect) }
                                 } else null
@@ -196,7 +197,7 @@ fun HomePageGrid(
                             isJiggleMode = isJiggleMode,
                             enableHaptics = settings.enableHaptics,
                             onClick = { rect -> onOpenFolder(item.id, rect) },
-                            onLongClick = { rect -> onLongPressFolder(item, rect) }
+                            onLongClick = { rect -> if (!isJiggleMode) onLongPressFolder(item, rect) }
                         )
                     }
                 }
