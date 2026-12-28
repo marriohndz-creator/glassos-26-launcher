@@ -453,7 +453,7 @@ fun SpotlightOverlay(
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .graphicsLayer { alpha = (1f - progress() * 3f).coerceIn(0f, 1f) },
+                    .graphicsLayer { alpha = (1f - progress() * 4.5f).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Search, null, tint = Color.White, modifier = Modifier.size(13.dp))
@@ -483,7 +483,7 @@ fun SpotlightOverlay(
                         singleLine = true,
                         cursorBrush = SolidColor(GlassPalette.AccentCyan),
                         textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { submit() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus)
                     )
@@ -791,7 +791,7 @@ private fun PersonTile(person: HitIcon.Person) {
         Image(shown, null, contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(CircleShape))
     } else {
         Box(
-            modifier = Modifier.size(40.dp).background(Color(0xFF6E7F9C), CircleShape),
+            modifier = Modifier.size(40.dp).background(Color(0xFF8494B4), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(

@@ -339,6 +339,8 @@ fun LauncherScreen(
         )
     }
     val spotlightProgress = { maxOf(spotlightOpening.value, pullProgress() * 0.55f) }
+    // The Dock makes room for the search bar
+    val dockAway = { (spotlightProgress() * 1.4f).coerceIn(0f, 1f) }
     val pillRect = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     val hasBlockingOverlay = state.isSpotlightOpen ||
@@ -562,7 +564,9 @@ fun LauncherScreen(
                         // draw at the very moment that must not drop a frame. Scale and fade carry the depth.
                         val radius = (d * 18f).dp.toPx().roundToInt()
                         // Without live blur (before Android 12, low-memory phones) Home fades back instead
-                        alpha = (if (canBlur) 1f else 1f - 0.72f * d) * (1f - 0.40f * away)
+                        alpha = (if (canBlur) 1f else 1f - 0.72f * d) * (1f - 0.40f * away) *
+                            // Search results are read over this, so what is behind steps well back
+                            (1f - (if (canBlur) 0.55f else 1f) * spotlightProgress().coerceIn(0f, 1f))
                         renderEffect = if (canBlur && radius >= 2) {
                             BlurEffect(radius.toFloat(), radius.toFloat(), TileMode.Decal)
                         } else null
@@ -888,7 +892,8 @@ fun LauncherScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .graphicsLayer {
-                                translationY = dockHidden() * size.height + homeMotion.dockDrop() * 26.dp.toPx()
+                                translationY = maxOf(dockHidden(), dockAway()) * size.height +
+                                    homeMotion.dockDrop() * 26.dp.toPx()
                             }
                     )
                 }

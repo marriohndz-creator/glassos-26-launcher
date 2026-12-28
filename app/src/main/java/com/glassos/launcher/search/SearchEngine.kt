@@ -67,7 +67,7 @@ class SearchEngine(private val context: Context) {
             // What people call it, whatever the app calls itself
             if (score < 700 && q.length >= 3) {
                 val alias = appAliases.firstOrNull { (pkg, _) -> pkg in app.packageName }?.second
-                    ?.maxOfOrNull { SearchText.score(q, it) } ?: 0
+                    ?.maxOfOrNull { SearchText.score(q, it) }?.takeIf { it >= 700 } ?: 0
                 score = maxOf(score, alias - 110)
             }
             if (score <= 0) return@mapNotNull null
