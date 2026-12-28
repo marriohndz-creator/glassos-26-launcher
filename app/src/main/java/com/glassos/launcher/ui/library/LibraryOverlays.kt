@@ -397,7 +397,7 @@ fun UnusedAppsOverlay(
                 "Se revisa solo en tu teléfono y no se envía a ningún lado.",
             "Dar permiso", onGrant
         )
-        report.apps.isEmpty() -> Message("Todo en orden", "Has usado todas tus apps en los últimos 30 días.", null) {}
+        report.apps.isEmpty() -> Message("Todo en orden", "No hay apps instaladas por ti que lleves más de 30 días sin abrir.", null) {}
         else -> {
             Column(
                 modifier = Modifier.fillMaxWidth()
