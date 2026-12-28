@@ -609,10 +609,12 @@ fun SpotlightOverlay(
                         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)
                     ) {
                         var index = 0
+                        val present = mutableSetOf<String>()
                         fun piece(key: String, side: Dp = 8.dp, content: @Composable () -> Unit) {
                             val order = index++
+                            present += key
                             item(key = key) {
-                                Box(Modifier.animateItem(fadeInSpec = null, placementSpec = IosMotion.standard(), fadeOutSpec = tween(50)).padding(horizontal = side)) {
+                                Box(Modifier.animateItem(fadeInSpec = null, placementSpec = IosMotion.standard(), fadeOutSpec = null).padding(horizontal = side)) {
                                     Arriving(key, order, entered, content)
                                 }
                             }
@@ -708,6 +710,8 @@ fun SpotlightOverlay(
                                 placesRow()
                             }
                         }
+                        // What left and comes back enters again, instead of appearing under what is still moving
+                        entered.retainAll(present)
                     }
                     if (found.groups.size > 1) Filters(found.groups, filter) { picked = it }
                     Spacer(Modifier.height(if (found.groups.size > 1) 4.dp else 8.dp))
