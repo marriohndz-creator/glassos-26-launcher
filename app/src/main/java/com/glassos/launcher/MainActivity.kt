@@ -27,6 +27,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.lifecycleScope
 import com.glassos.launcher.data.WidgetSize
@@ -190,10 +191,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val pinLauncher = registerForActivityResult(
+    private val pinLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { ownerCheck.onPinResult(it.resultCode == Activity.RESULT_OK) }
-    private val ownerCheck = OwnerCheck(this) { pinLauncher.launch(it) }
+    private val ownerCheck: OwnerCheck = OwnerCheck(this) { pinLauncher.launch(it) }
 
     private fun openUsageAccess() {
         val settings = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
@@ -205,7 +206,7 @@ class MainActivity : ComponentActivity() {
 
     // Android confirms every uninstall by itself, so they go one after the other
     private val toUninstall = ArrayDeque<String>()
-    private val uninstallLauncher = registerForActivityResult(
+    private val uninstallLauncher: ActivityResultLauncher<Intent> = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { uninstallNext() }
 
