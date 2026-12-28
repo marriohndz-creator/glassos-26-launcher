@@ -112,6 +112,14 @@ object IosMotion {
 
     fun <T> soft(): SpringSpec<T> = fromApple(0.50f, 0.92f)
 
+    /** Home giving way to an app and coming back: slow enough for the eye to follow. */
+    fun <T> recede(): SpringSpec<T> = fromApple(0.62f, 0.90f)
+
+    fun <T> comeBack(): SpringSpec<T> = fromApple(0.85f, 0.84f)
+
+    /** The icon swelling just before its app comes out of it. */
+    fun <T> swell(): SpringSpec<T> = fromApple(0.34f, 0.72f)
+
     fun <T> snappy(): SpringSpec<T> = quick()
 
     fun <T> fluid(): SpringSpec<T> = standard()

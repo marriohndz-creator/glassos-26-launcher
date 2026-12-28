@@ -37,7 +37,7 @@ class HomeMotion(private val scope: CoroutineScope) {
 
     fun push() {
         depthJob?.cancel()
-        depthJob = scope.launch { appDepth.animateTo(1f, IosMotion.standard()) }
+        depthJob = scope.launch { appDepth.animateTo(1f, IosMotion.recede()) }
     }
 
     fun parkBehindApp() {
@@ -55,11 +55,11 @@ class HomeMotion(private val scope: CoroutineScope) {
         depthJob?.cancel()
         depthJob = scope.launch {
             awaitFirstDraw()
-            appDepth.animateTo(0f, IosMotion.soft())
+            appDepth.animateTo(0f, IosMotion.comeBack())
         }
         waveJob = scope.launch {
             awaitFirstDraw()
-            wave.animateTo(1f, tween(480, easing = LinearEasing))
+            wave.animateTo(1f, tween(820, easing = LinearEasing))
         }
     }
 

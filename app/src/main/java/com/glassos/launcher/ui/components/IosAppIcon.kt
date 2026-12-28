@@ -226,7 +226,7 @@ fun IosAppIcon(
             isPressed -> 0.90f
             else -> 1f
         },
-        animationSpec = IosMotion.tapBounce(),
+        animationSpec = if (isOutgoingNative) IosMotion.swell() else IosMotion.tapBounce(),
         label = "iconPressScale"
     )
 

@@ -437,16 +437,21 @@ fun LauncherScreen(
     }
 
     // The system animates the app window out of the icon; Home recedes behind it at the same time
+    val launchJob = remember { mutableStateOf<Job?>(null) }
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
+        launchJob.value?.cancel()
         val resolved = rect ?: iconBoundsRegistry.visibleRect(app.key)
         lastLaunchedApp = app
         awaitingReturn = true
         wentBackgroundAfterLaunch = false
         outgoingAppKey = app.key
         homeMotion.push()
-        viewModel.launchApp(app, activityContext, view, resolved)
-        scope.launch {
-            delay(900)
+        launchJob.value = scope.launch {
+            // The system plays its window animation at its own fixed speed, so the icon swells first and
+            // is already growing when the app comes out of it
+            if (settings.popOpenAnimation) delay(LAUNCH_SWELL_MS)
+            viewModel.launchApp(app, activityContext, view, resolved)
+            delay(1100)
             // The app never came to the front (disabled, cancelled...): bring Home back
             if (!wentBackgroundAfterLaunch && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 outgoingAppKey = null
@@ -1115,3 +1120,5 @@ fun LauncherScreen(
         }
     }
 }
+
+private const val LAUNCH_SWELL_MS = 110L
