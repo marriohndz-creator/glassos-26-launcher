@@ -1,5 +1,7 @@
 package com.glassos.launcher.data
 
+import android.view.WindowManager
+import android.util.DisplayMetrics
 import kotlinx.coroutines.delay
 import androidx.datastore.preferences.core.Preferences
 import android.content.Context
@@ -124,16 +126,29 @@ class LayoutStore(private val context: Context) {
     }
 
     /**
-     * Exact safe icon capacity per page for Pixel displays so bottom rows NEVER clip behind the Dock:
-     * - 0 widget rows -> 6 rows (24 items in 4x6, 30 items in 5x6)
-     * - 1 widget row  -> 4 rows (16 items in 4x6, 20 items in 5x6)
-     * - 2 widget rows -> 2 rows (8 items in 4x6, 10 items in 5x6)
+     * How many icons fit above the Dock on this phone, measured from its real height, system bars and text
+     * size, so the last row never ends up behind the Dock on a short screen.
      */
     fun maxItemsForPage(layout: PersistedLayout, pageIndex: Int): Int {
         val cols = layout.settings.columns.coerceIn(4, 5)
-        val widgetRows = countWidgetRows(layout.widgets, pageIndex)
-        val iconRows = (6 - widgetRows * 2).coerceIn(1, 6)
-        return cols * iconRows
+        val metrics = context.resources.displayMetrics
+        val density = metrics.density.coerceAtLeast(0.5f)
+        val real = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.getRealMetrics(real)
+        val screenDp = maxOf(real.heightPixels, metrics.heightPixels) / density
+        fun barDp(name: String, fallback: Float): Float {
+            val id = context.resources.getIdentifier(name, "dimen", "android")
+            return if (id > 0) context.resources.getDimensionPixelSize(id) / density else fallback
+        }
+        val bars = barDp("status_bar_height", 24f) + barDp("navigation_bar_height", 48f)
+        val available = screenDp - bars - DOCK_AREA_DP
+        val labelDp = if (layout.settings.showLabels && !layout.settings.largeIcons) {
+            19f * context.resources.configuration.fontScale.coerceIn(0.85f, 1.6f)
+        } else 6f
+        val rowDp = 60f + labelDp + 14f
+        val forIcons = available - countWidgetRows(layout.widgets, pageIndex) * WIDGET_ROW_DP
+        return cols * ((forIcons + 14f) / rowDp).toInt().coerceIn(1, 6)
     }
 
     /**
@@ -309,7 +324,7 @@ class LayoutStore(private val context: Context) {
         }
 
         val essentials = listOf(
-            "photos", "calendar", "maps", "whatsapp", "gm", "deskclock", "clock",
+            "photos", "gallery", "calendar", "maps", "whatsapp", "gm", "deskclock", "clock",
             "youtube", "spotify", "instagram", "keep", "settings", "calculator", "vending"
         ).mapNotNull { p -> apps.firstOrNull { it.packageName.lowercase().contains(p) }?.key }
         val appCount = (8 - ownFolders.size.coerceAtLeast(2)).coerceAtLeast(4)
@@ -369,5 +384,7 @@ class LayoutStore(private val context: Context) {
 
     companion object {
         const val LAYOUT_VERSION = 1
+        private const val DOCK_AREA_DP = 150f // Dock, search pill and margins, as laid out in HomePageGrid
+        private const val WIDGET_ROW_DP = 168f
     }
 }

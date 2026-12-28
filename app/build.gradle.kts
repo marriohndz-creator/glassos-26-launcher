@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.glassos.launcher"
-        minSdk = 31
+        minSdk = 27
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -65,6 +65,12 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // Calls that crash on older phones must never ship
+        fatal += "NewApi"
+        checkOnly += "NewApi"
+        abortOnError = true
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

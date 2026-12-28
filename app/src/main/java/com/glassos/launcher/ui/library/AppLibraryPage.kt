@@ -1,5 +1,7 @@
 package com.glassos.launcher.ui.library
 
+import com.glassos.launcher.ui.components.RegisterIconPlace
+import com.glassos.launcher.ui.components.CoordinatesHolder
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -68,7 +70,7 @@ import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosIconTile
 import com.glassos.launcher.ui.components.IosOriginPopContainer
-import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
+import com.glassos.launcher.ui.components.LocalIconPackPackage
 import com.glassos.launcher.ui.components.rememberAppIconBitmap
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
@@ -377,15 +379,16 @@ private fun PodIconSlot(
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val useIosPack = LocalIos26IconPackEnabled.current
-    var tileRect by remember { mutableStateOf<Rect?>(null) }
+    val showLiveIcons = LocalIconPackPackage.current == null
+    val placed = remember { CoordinatesHolder() }
+    if (app != null) RegisterIconPlace(app.key, placed)
 
     Box(
         modifier = modifier.fillMaxHeight(),
         contentAlignment = Alignment.Center
     ) {
         if (app != null) {
-            val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+            val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(app) else null
             val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
             IosIconTile(
                 bitmap = bmp,
@@ -396,14 +399,11 @@ private fun PodIconSlot(
                 size = 62.dp,
                 liveIconType = liveType,
                 modifier = Modifier
-                    .onGloballyPositioned { coords ->
-                        val b = coords.boundsInRoot()
-                        tileRect = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                    }
+                    .onGloballyPositioned { placed.coordinates = it }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { onLaunchApp(app, tileRect) }
+                        onClick = { onLaunchApp(app, placed.rootRect()) }
                     )
             )
         }
@@ -418,9 +418,9 @@ private fun MiniClusterIcon(
     tintColor: Color,
     glassIntensity: Float
 ) {
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
     if (app != null) {
-        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+        val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(app) else null
         val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
         IosIconTile(
             bitmap = bmp,
@@ -447,7 +447,7 @@ private fun AlphabeticalAppList(
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     onLongPressApp: (AppInfo, Rect?) -> Unit
 ) {
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
     val filtered = remember(allApps, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) allApps
@@ -498,7 +498,7 @@ private fun AlphabeticalAppList(
                         )
                     }
                     items(apps, key = { it.key }) { app ->
-                        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+                        val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(app) else null
                         val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
                         Row(
                             modifier = Modifier

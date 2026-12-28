@@ -1,5 +1,8 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.LocalHomeMotion
+import com.glassos.launcher.ui.IconRegistry
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -101,7 +104,7 @@ data class LandingIconEvent(
 val LocalIos26IconPackEnabled = compositionLocalOf { true }
 val LocalIconPackPackage = compositionLocalOf<String?> { null }
 val LocalSystemSnapshot = compositionLocalOf { SystemSnapshot() }
-val LocalIconBoundsRegistry = compositionLocalOf<MutableMap<String, LayoutCoordinates>?> { null }
+val LocalIconBoundsRegistry = staticCompositionLocalOf<IconRegistry?> { null }
 
 // These carry State holders, not values: launching or returning updates one icon instead of
 // recomposing every icon on screen right when the system transition starts.
@@ -113,6 +116,23 @@ class CoordinatesHolder {
     var coordinates: LayoutCoordinates? = null
 
     fun rootRect(): Rect? = coordinates?.rootRectOrNull()
+
+    /** Null when any relevant part is off screen, e.g. on the neighbouring page. */
+    fun fullyVisibleRect(): Rect? {
+        val c = coordinates?.takeIf { it.isAttached } ?: return null
+        val r = c.rootRectOrNull() ?: return null
+        return if (r.width() >= c.size.width * 0.7f && r.height() >= c.size.height * 0.7f) r else null
+    }
+}
+
+/** Registers where this app or folder is while it is composed. */
+@Composable
+fun RegisterIconPlace(key: String, holder: CoordinatesHolder) {
+    val registry = LocalIconBoundsRegistry.current
+    DisposableEffect(registry, key, holder) {
+        registry?.add(key, holder)
+        onDispose { registry?.remove(key, holder) }
+    }
 }
 
 fun LayoutCoordinates.rootRectOrNull(): Rect? {
@@ -186,7 +206,7 @@ fun IosAppIcon(
     val view = LocalView.current
     val useIosPack = LocalIos26IconPackEnabled.current
     val packPkg = LocalIconPackPackage.current
-    val boundsRegistry = LocalIconBoundsRegistry.current
+    val homeMotion = LocalHomeMotion.current
     val landingEvent = LocalLandingIconEvent.current
     val outgoingKey = LocalOutgoingIconKey.current
     val isOutgoingNative by remember(outgoingKey, app.key) {
@@ -201,8 +221,8 @@ fun IosAppIcon(
     val isPressed by pressedState
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isOutgoingNative -> 0.88f
-            isPressed -> 0.88f
+            isOutgoingNative -> 0.90f
+            isPressed -> 0.90f
             else -> 1f
         },
         animationSpec = IosMotion.tapBounce(),
@@ -219,18 +239,16 @@ fun IosAppIcon(
     LaunchedEffect(landingTriggerForThisApp) {
         if (landingTriggerForThisApp > 0 && landingTriggerForThisApp != handledLanding) {
             handledLanding = landingTriggerForThisApp
-            catchScale.snapTo(1.10f)
+            catchScale.snapTo(1.06f)
             catchScale.animateTo(
                 targetValue = 1f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.62f,
-                    stiffness = 340f
-                )
+                animationSpec = IosMotion.tapBounce()
             )
         }
     }
 
     val placed = remember { CoordinatesHolder() }
+    RegisterIconPlace(app.key, placed)
 
     // Jiggle animation ONLY runs while isJiggleMode is true — 0% idle cost!
     val jiggleRotation: State<Float>? = if (isJiggleMode) {
@@ -256,7 +274,7 @@ fun IosAppIcon(
     Column(
         modifier = modifier
             .graphicsLayer {
-                val combined = pressScale * catchScale.value
+                val combined = pressScale * catchScale.value * (homeMotion?.iconScale(placed.coordinates) ?: 1f)
                 scaleX = combined
                 scaleY = combined
                 rotationZ = jiggleRotation?.value ?: 0f
@@ -295,7 +313,6 @@ fun IosAppIcon(
                 liveIconType = liveType,
                 modifier = Modifier.onGloballyPositioned { coords ->
                     placed.coordinates = coords
-                    boundsRegistry?.put(app.key, coords)
                 }
             )
 

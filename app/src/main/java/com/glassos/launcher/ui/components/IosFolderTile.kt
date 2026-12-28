@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.LocalHomeMotion
 import androidx.compose.runtime.State
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
@@ -94,7 +95,7 @@ fun IosFolderTile(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
     val interactionSource = remember { MutableInteractionSource() }
     val pressedState = remember { mutableStateOf(false) }
     val isPressed by pressedState
@@ -105,6 +106,8 @@ fun IosFolderTile(
     )
 
     val placed = remember { CoordinatesHolder() }
+    val homeMotion = LocalHomeMotion.current
+    RegisterIconPlace("folder:" + folder.id, placed)
 
     val jiggleAngle: State<Float>? = if (isJiggleMode) {
         val phase = remember(folder.id) { (abs(folder.id.hashCode()) % 6) * 26 }
@@ -128,8 +131,9 @@ fun IosFolderTile(
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scale * (homeMotion?.iconScale(placed.coordinates) ?: 1f)
+                scaleX = s
+                scaleY = s
                 rotationZ = jiggleAngle?.value ?: 0f
             }
             .instantPress(pressedState)
@@ -179,7 +183,7 @@ fun IosFolderTile(
                                 val idx = row * 3 + col
                                 val child = previewApps.getOrNull(idx)
                                 if (child != null) {
-                                    val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(child) else null
+                                    val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(child) else null
                                     val bmp = if (liveType == null) rememberAppIconBitmap(child, iconCache) else null
                                     IosIconTile(
                                         bitmap = bmp,

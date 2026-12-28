@@ -21,3 +21,5 @@
 -keepclasseswithmembers class com.glassos.launcher.system.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+# Must stay a separate class: phones before Android 13 never load it
+-keep class com.glassos.launcher.ui.theme.GlassProgram { *; }

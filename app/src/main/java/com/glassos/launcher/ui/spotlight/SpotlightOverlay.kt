@@ -76,7 +76,7 @@ import com.glassos.launcher.data.IconStyle
 import com.glassos.launcher.data.Ios26IconPack
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosIconTile
-import com.glassos.launcher.ui.components.LocalIos26IconPackEnabled
+import com.glassos.launcher.ui.components.LocalIconPackPackage
 import com.glassos.launcher.ui.components.rememberAppIconBitmap
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
@@ -440,9 +440,9 @@ fun SpotlightOverlay(
                                         letterSpacing = 0.9.sp,
                                         modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp)
                                     )
-                                    val useIosPack = LocalIos26IconPackEnabled.current
+                                    val showLiveIcons = LocalIconPackPackage.current == null
                                     filteredApps.take(8).forEachIndexed { idx, app ->
-                                        val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(app) else null
+                                        val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(app) else null
                                         val bmp = if (liveType == null) rememberAppIconBitmap(app, iconCache) else null
                                         Row(
                                             modifier = Modifier

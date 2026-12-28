@@ -1,5 +1,8 @@
 package com.glassos.launcher
 
+import com.glassos.launcher.ui.theme.LocalFullEffects
+import com.glassos.launcher.system.HomeReturnTargets
+import android.app.ActivityManager
 import android.os.Build
 import android.app.Activity
 import android.app.role.RoleManager
@@ -103,6 +106,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val homeReturnTargets = HomeReturnTargets()
+    private var wasStopped = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         widgetHostManager = AndroidWidgetHostManager(this)
@@ -118,12 +124,18 @@ class MainActivity : ComponentActivity() {
             window.setFrameRatePowerSavingsBalanced(false)
         }
 
+        val fullEffects = getSystemService(ActivityManager::class.java)?.isLowRamDevice != true
+
         setContent {
             GlassOSTheme {
-                CompositionLocalProvider(LocalAppWidgetHostManager provides widgetHostManager) {
+                CompositionLocalProvider(
+                    LocalAppWidgetHostManager provides widgetHostManager,
+                    LocalFullEffects provides fullEffects
+                ) {
                     LauncherScreen(
                         viewModel = viewModel,
                         homePressEvents = homePressEvents,
+                        homeReturnTargets = homeReturnTargets,
                         onRequestDefaultLauncher = ::requestDefaultHomeRole,
                         onPickCustomWallpaper = ::launchCustomWallpaperPicker,
                         onRequestAddAndroidWidget = ::launchAndroidWidgetPicker
@@ -133,6 +145,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        wasStopped = false
+    }
+
     override fun onStart() {
         super.onStart()
         widgetHostManager.startListening()
@@ -140,13 +157,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        wasStopped = true
         widgetHostManager.stopListening()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            homePressEvents.tryEmit(Unit)
+            // Coming back from an app keeps the page it was opened from, so it can land in its icon.
+            // Only pressing Home while already on Home goes to the first page.
+            if (wasStopped) homeReturnTargets.handle(intent) else homePressEvents.tryEmit(Unit)
         }
     }
 
@@ -180,10 +200,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestDefaultHomeRole() {
-        val roleManager = getSystemService(RoleManager::class.java)
-        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME) && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
-            val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
-            roleLauncher.launch(intent)
+        val roleManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getSystemService(RoleManager::class.java)
+        } else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager != null &&
+            roleManager.isRoleAvailable(RoleManager.ROLE_HOME) && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+        ) {
+            roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME))
         } else {
             runCatching {
                 startActivity(Intent(Settings.ACTION_HOME_SETTINGS))

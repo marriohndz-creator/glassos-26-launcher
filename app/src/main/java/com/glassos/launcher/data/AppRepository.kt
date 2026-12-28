@@ -89,7 +89,8 @@ class AppRepository(private val context: Context) {
         app: AppInfo,
         launcherContext: Context = context,
         sourceView: View? = null,
-        rootBounds: Rect? = null
+        rootBounds: Rect? = null,
+        growFromIcon: Boolean = true
     ): Boolean {
         val component = ComponentName(app.packageName, app.activityName)
         val launchIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -102,6 +103,17 @@ class AppRepository(private val context: Context) {
         }
 
         val optionsBundle = when {
+            growFromIcon && sourceView != null && rootBounds != null &&
+                rootBounds.width() > 0 && rootBounds.height() > 0 -> {
+                // The system grows the real app window out of the icon
+                ActivityOptions.makeScaleUpAnimation(
+                    sourceView,
+                    rootBounds.left.coerceAtLeast(0),
+                    rootBounds.top.coerceAtLeast(0),
+                    rootBounds.width(),
+                    rootBounds.height()
+                ).toBundle()
+            }
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
                 ActivityOptions.makeClipRevealAnimation(
                     sourceView,

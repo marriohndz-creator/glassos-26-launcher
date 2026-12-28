@@ -1,9 +1,9 @@
 package com.glassos.launcher.ui.components
 
+import com.glassos.launcher.ui.theme.IosMotion
 import androidx.compose.ui.draw.drawBehind
 import android.graphics.Rect
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -50,10 +50,7 @@ fun <T> IosOriginPopContainer(
             activeBounds = sourceBounds
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.80f,
-                    stiffness = 300f
-                )
+                animationSpec = IosMotion.standard()
             ) {
                 onProgressChanged(value)
             }
@@ -61,10 +58,7 @@ fun <T> IosOriginPopContainer(
         } else if (renderedTarget != null) {
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 340f
-                )
+                animationSpec = IosMotion.standard()
             ) {
                 onProgressChanged(value)
             }

@@ -1,5 +1,9 @@
 package com.glassos.launcher.system
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.rememberCoroutineScope
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -33,7 +37,7 @@ class LiveOpticalMotionState {
     var wallpaperShiftProvider: () -> Float = { 0f }
 
     @Volatile
-    var wallpaperScale: Float = 1.12f
+    var wallpaperScaleProvider: () -> Float = { 1.12f }
 }
 
 val LocalOpticalMotion = compositionLocalOf { LiveOpticalMotionState() }
@@ -48,6 +52,7 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state = remember { LiveOpticalMotionState() }
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(context, lifecycleOwner) {
         val sensorManager = runCatching {
@@ -56,35 +61,36 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
         val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        var smoothX = 0f
-        var smoothY = 0f
-        var appliedX = 0f
-        var appliedY = 0f
+        var targetX = 0f
+        var targetY = 0f
+        var lightX = 0f
+        var lightY = 0f
+        var follow: Job? = null
         var registered = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (event.values.size < 2) return
-                val rawRoll = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
-                val rawPitch = ((event.values[1] - 6.2f) / 9.81f).coerceIn(-1f, 1f)
+                val roll = (event.values[0] / 9.81f).coerceIn(-1f, 1f)
+                val pitch = ((event.values[1] - 6.2f) / 9.81f).coerceIn(-1f, 1f)
+                targetX += (roll - targetX) * 0.25f
+                targetY += (pitch - targetY) * 0.25f
 
-                smoothX += (rawRoll - smoothX) * 0.14f
-                smoothY += (rawPitch - smoothY) * 0.14f
-
-                // Wide enough to ignore hand tremor: each step turns the rim light by about 1-2 degrees,
-                // which is invisible, but anything smaller would redraw all glass while just holding the phone
-                if (abs(smoothX - appliedX) < 0.03f && abs(smoothY - appliedY) < 0.03f) {
-                    return
+                // The light glides only after a deliberate tilt and then stops: hand tremor redraws nothing
+                if (follow?.isActive == true) return
+                if (abs(targetX - lightX) < 0.05f && abs(targetY - lightY) < 0.05f) return
+                follow = scope.launch {
+                    while (abs(targetX - lightX) > 0.004f || abs(targetY - lightY) > 0.004f) {
+                        withFrameNanos { }
+                        lightX += (targetX - lightX) * 0.10f
+                        lightY += (targetY - lightY) * 0.10f
+                        val lx = -0.7071f + lightX * 1.10f
+                        val ly = -0.7071f + lightY * 0.85f
+                        val len = hypot(lx, ly).coerceAtLeast(0.001f)
+                        state.lightDirX.floatValue = lx / len
+                        state.lightDirY.floatValue = ly / len
+                    }
                 }
-
-                appliedX = smoothX
-                appliedY = smoothY
-
-                val lx = -0.7071f + smoothX * 0.68f
-                val ly = -0.7071f + smoothY * 0.55f
-                val len = hypot(lx, ly).coerceAtLeast(0.001f)
-                state.lightDirX.floatValue = lx / len
-                state.lightDirY.floatValue = ly / len
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -100,6 +106,7 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
         fun stop() {
             if (!registered || sensorManager == null) return
             runCatching { sensorManager.unregisterListener(listener) }
+            follow?.cancel()
             registered = false
         }
 

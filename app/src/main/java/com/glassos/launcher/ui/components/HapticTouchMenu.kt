@@ -98,7 +98,7 @@ fun HapticTouchMenuOverlay(
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit
 ) {
-    val useIosPack = LocalIos26IconPackEnabled.current
+    val showLiveIcons = LocalIconPackPackage.current == null
 
     AnchoredPopupScaffold(
         target = target,
@@ -106,7 +106,7 @@ fun HapticTouchMenuOverlay(
         onProgressChanged = onProgressChanged,
         onDismiss = onDismiss,
         liftedAnchor = { activeTarget, bounds, p ->
-            val liveType = if (useIosPack) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
+            val liveType = if (showLiveIcons) Ios26IconPack.liveIconTypeFor(activeTarget.app) else null
             val bitmap = if (liveType == null) rememberAppIconBitmap(activeTarget.app, iconCache) else null
             val density = LocalDensity.current
             val tileSize = if (bounds != null && bounds.width() > 0) {
@@ -297,7 +297,7 @@ private fun <T> AnchoredPopupScaffold(
             activeBounds = sourceBounds
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = com.glassos.launcher.ui.theme.IosMotion.lensLift()
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.standard()
             ) {
                 onProgressChanged(value)
             }
@@ -305,7 +305,7 @@ private fun <T> AnchoredPopupScaffold(
         } else if (renderedTarget != null) {
             progress.animateTo(
                 targetValue = 0f,
-                animationSpec = com.glassos.launcher.ui.theme.IosMotion.liquidPress()
+                animationSpec = com.glassos.launcher.ui.theme.IosMotion.quick()
             ) {
                 onProgressChanged(value)
             }

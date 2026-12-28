@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui.sheets
 
+import com.glassos.launcher.system.SystemWallpaper
 import androidx.compose.material.icons.rounded.AutoAwesome
 import com.glassos.launcher.ui.theme.DarkGlassInk
 import android.content.Context
@@ -112,6 +113,10 @@ fun CustomizeLauncherOverlay(
     val context = LocalContext.current
     val badgeAccessGranted = remember(visible) { NotificationBadgeStore.isAccessGranted(context) }
     var activeTab by remember(visible) { mutableStateOf(CustomizeTab.STYLE) }
+    val sheetScope = rememberCoroutineScope()
+    var systemWallpaperStep by remember(
+        visible, settings.useCustomWallpaper, settings.useBuiltInIosWallpaper, settings.customWallpaperVersion
+    ) { mutableStateOf(SystemWallpaperStep.IDLE) }
 
     AnimatedVisibility(
         visible = visible,
@@ -352,6 +357,37 @@ fun CustomizeLauncherOverlay(
                                     accentColor = GlassPalette.AccentBlue,
                                     onClick = onPickCustomWallpaper
                                 )
+                                if (settings.useCustomWallpaper || settings.useBuiltInIosWallpaper) {
+                                    // Replaces the phone's own wallpaper, so it asks for a second tap
+                                    ActionPillButton(
+                                        icon = Icons.Rounded.Widgets,
+                                        text = when (systemWallpaperStep) {
+                                            SystemWallpaperStep.IDLE -> "Usar también al cerrar apps"
+                                            SystemWallpaperStep.CONFIRM -> "Reemplaza el fondo del teléfono: confirmar"
+                                            SystemWallpaperStep.WORKING -> "Aplicando…"
+                                            SystemWallpaperStep.DONE -> "Listo, fondo aplicado"
+                                            SystemWallpaperStep.FAILED -> "Tu teléfono no lo permitió"
+                                        },
+                                        accentColor = GlassPalette.AccentBlue,
+                                        onClick = {
+                                            when (systemWallpaperStep) {
+                                                SystemWallpaperStep.CONFIRM -> {
+                                                    systemWallpaperStep = SystemWallpaperStep.WORKING
+                                                    sheetScope.launch {
+                                                        val ok = SystemWallpaper.matchLauncher(
+                                                            context.applicationContext,
+                                                            settings.useCustomWallpaper
+                                                        )
+                                                        systemWallpaperStep =
+                                                            if (ok) SystemWallpaperStep.DONE else SystemWallpaperStep.FAILED
+                                                    }
+                                                }
+                                                SystemWallpaperStep.WORKING -> Unit
+                                                else -> systemWallpaperStep = SystemWallpaperStep.CONFIRM
+                                            }
+                                        }
+                                    )
+                                }
                             }
 
                             CustomizeTab.LAYOUT -> {
@@ -378,6 +414,11 @@ fun CustomizeLauncherOverlay(
                                     title = "Mostrar nombres de apps",
                                     checked = settings.showLabels,
                                     onCheckedChange = { onUpdateSettings { s -> s.copy(showLabels = it) } }
+                                )
+                                SettingSwitchRow(
+                                    title = "Abrir apps creciendo desde el ícono",
+                                    checked = settings.popOpenAnimation,
+                                    onCheckedChange = { onUpdateSettings { s -> s.copy(popOpenAnimation = it) } }
                                 )
                                 SettingSwitchRow(
                                     title = "Agregar apps nuevas al inicio",
@@ -1119,3 +1160,5 @@ private fun openNotificationAccessSettings(context: Context) {
         )
     }
 }
+
+private enum class SystemWallpaperStep { IDLE, CONFIRM, WORKING, DONE, FAILED }
