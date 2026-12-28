@@ -423,7 +423,9 @@ fun SpotlightOverlay(
     ) {
         // ---- Nothing typed: everything floats over the blurred wallpaper, from the top down ----
         if (floating) CompositionLocalProvider(LocalGlassInk provides floatingInk) {
+            val ideas = rememberLazyListState()
             LazyColumn(
+                state = ideas,
                 userScrollEnabled = isOpen && !writing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -439,6 +441,20 @@ fun SpotlightOverlay(
                         translationY = (p - 1f) * 46.dp.toPx() - s * 26.dp.toPx()
                         scaleX = 0.94f + 0.06f * p
                         scaleY = 0.94f + 0.06f * p
+                        compositingStrategy =
+                            if (ideas.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val fade = 30.dp.toPx()
+                        if (ideas.canScrollForward) drawRect(
+                            Brush.verticalGradient(
+                                listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height
+                            ),
+                            topLeft = Offset(0f, size.height - fade),
+                            size = Size(size.width, fade),
+                            blendMode = BlendMode.DstIn
+                        )
                     },
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
