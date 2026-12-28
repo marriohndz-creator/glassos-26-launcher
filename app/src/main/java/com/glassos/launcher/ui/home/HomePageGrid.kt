@@ -127,9 +127,9 @@ fun HomePageGrid(
             )
         }
 
-        widgets.forEach { widget ->
+        for (widget in widgets) {
+            val rect = cells.widget(widget) ?: continue
             key(widget.id) {
-                val rect = cells.widget(widget) ?: return@key
                 val isHeld = held?.cargo?.widget?.id == widget.id
                 Placed(rect.left, rect.top, with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() },
                     hidden = isHeld && drag.isCarryShown) {
@@ -149,9 +149,9 @@ fun HomePageGrid(
             }
         }
 
-        items.forEach { item ->
+        for (item in items) {
+            val spot = item.spot ?: continue
             key(item.id) {
-                val spot = item.spot ?: return@key
                 Placed(
                     spot.col * cells.width, spot.row * cells.height,
                     with(density) { cells.width.toDp() }, with(density) { cells.height.toDp() },
@@ -159,8 +159,9 @@ fun HomePageGrid(
                     swollen = drag.mergeInto == item.id
                 ) {
                     when (item) {
-                        is HomeItem.AppSlot -> appsByKey[item.appKey]?.let { app ->
-                            IosAppIcon(
+                        is HomeItem.AppSlot -> {
+                            val app = appsByKey[item.appKey]
+                            if (app != null) IosAppIcon(
                                 app = app,
                                 iconCache = iconCache,
                                 iconStyle = settings.iconStyle,
