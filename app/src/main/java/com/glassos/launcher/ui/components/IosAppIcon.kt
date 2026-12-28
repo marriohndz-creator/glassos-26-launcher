@@ -590,6 +590,8 @@ private fun LiveCalendarIconTile(iconStyle: IconStyle, tintColor: Color, size: D
                 text = weekday,
                 color = accent,
                 fontSize = (size.value * 0.18f).sp,
+                // The theme's fixed line height would push the number out of small tiles
+                lineHeight = (size.value * 0.414f).sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.4.sp,
                 maxLines = 1
@@ -599,6 +601,7 @@ private fun LiveCalendarIconTile(iconStyle: IconStyle, tintColor: Color, size: D
             text = dt.dayOfMonth.toString(),
             color = dayColor,
             fontSize = (size.value * 0.46f).sp,
+            lineHeight = (size.value * 0.414f).sp,
             fontWeight = FontWeight.Light,
             lineHeight = (size.value * 0.48f).sp,
             maxLines = 1

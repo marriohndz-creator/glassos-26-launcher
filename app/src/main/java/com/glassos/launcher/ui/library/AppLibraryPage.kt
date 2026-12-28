@@ -82,13 +82,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -754,7 +758,25 @@ private fun AlphabeticalList(
                 LazyColumn(
                     state = list,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            // Rows melt away before the clear edge of the glass
+                            val fade = 34.dp.toPx()
+                            if (list.canScrollBackward) drawRect(
+                                Brush.verticalGradient(0.2f to Color.Transparent, 1f to Color.Black, endY = fade),
+                                size = Size(size.width, fade), blendMode = BlendMode.DstIn
+                            )
+                            if (list.canScrollForward) drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Black, 0.8f to Color.Transparent, startY = size.height - fade, endY = size.height
+                                ),
+                                topLeft = Offset(0f, size.height - fade),
+                                size = Size(size.width, fade), blendMode = BlendMode.DstIn
+                            )
+                        }
                 ) {
                     sections.forEach { (letter, apps) ->
                         item(key = "hdr_$letter") {
