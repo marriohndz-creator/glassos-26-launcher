@@ -159,7 +159,7 @@ fun HapticTouchMenuOverlay(
                 }
                 if (onAddToHome != null) {
                     MenuActionRow("Agregar al inicio", Icons.AutoMirrored.Rounded.AddToHomeScreen, onClick = onAddToHome)
-                } else {
+                } else if (!away) {
                     MenuActionRow("Editar inicio", Icons.Rounded.Edit, onClick = onEditHomeScreen)
                 }
                 if (away) {

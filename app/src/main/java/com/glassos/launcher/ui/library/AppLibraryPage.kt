@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -160,8 +161,8 @@ fun libraryGroups(
     val waiting = allApps.filter { (badges[it.packageName] ?: 0) > 0 }.distinctBy { it.packageName }
         .sortedByDescending { badges[it.packageName] }
     if (waiting.isNotEmpty()) add(LibraryGroup("Con avisos", waiting))
-    val latest = allApps.filter { it.installedAt > 0 }.sortedByDescending { it.installedAt }.take(4)
-    if (latest.size >= 2) add(LibraryGroup("Nuevas", latest))
+    val latest = allApps.filter { it.installedAt > 0 && !it.isSystemApp }.sortedByDescending { it.installedAt }.take(4)
+    if (latest.isNotEmpty()) add(LibraryGroup("Nuevas", latest))
     categorized.forEach { (category, apps) ->
         add(LibraryGroup(category.displayName, apps.sortedByDescending { usage[it.key]?.sum() ?: 0 }))
     }
@@ -288,9 +289,10 @@ fun AppLibraryPage(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(
-                if (listMode) WindowInsets.navigationBars.union(WindowInsets.ime) else WindowInsets.navigationBars
+                // The squares scroll on under the navigation bar; the list and the results stop above the keyboard
+                if (listMode) WindowInsets.navigationBars.union(WindowInsets.ime) else WindowInsets(0)
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (listMode) 8.dp else 0.dp)
     ) {
         if (!covering) AnimatedContent(
             targetState = listMode,
@@ -309,7 +311,9 @@ fun AppLibraryPage(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(bottom = 28.dp),
+                    contentPadding = PaddingValues(
+                        bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(15.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
@@ -385,6 +389,7 @@ fun AppLibraryPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(focusRequester)
+                                .semantics { contentDescription = "Biblioteca de apps" }
                                 .onFocusChanged { if (it.isFocused) listMode = true }
                         )
                     }
