@@ -325,7 +325,7 @@ object WeatherCacheStore {
         }
     }
 
-    private fun wmoDescriptionEs(code: Int): String = when (code) {
+    internal fun wmoDescriptionEs(code: Int): String = when (code) {
         0 -> "Despejado"
         1 -> "Mayormente despejado"
         2 -> "Parcialmente nublado"
@@ -358,3 +358,6 @@ fun rememberLiveWeatherState(): LiveWeatherState {
     }
     return state
 }
+
+/** The same words the weather widget uses. */
+fun weatherDescription(code: Int): String = WeatherCacheStore.wmoDescriptionEs(code)

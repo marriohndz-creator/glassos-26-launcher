@@ -117,6 +117,9 @@ object IosMotion {
 
     fun <T> comeBack(): SpringSpec<T> = fromApple(0.85f, 0.84f)
 
+    /** The search pill stretching into the bar: a slight overshoot, like liquid. */
+    fun <T> spotlight(): SpringSpec<T> = fromApple(0.46f, 0.80f)
+
     /** The icon swelling just before its app comes out of it. */
     fun <T> swell(): SpringSpec<T> = fromApple(0.34f, 0.72f)
 

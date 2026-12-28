@@ -10,11 +10,13 @@ import kotlin.math.pow
 object SpotlightMathEvaluator {
 
     private val allowedPattern = Regex("""^[0-9+\-*/().%\s^x×÷]+$""")
+    private val thousands = Regex("""(?<=\d),(?=\d{3}(?!\d))""")
     private val operatorPattern = Regex("""[+\-*/^%x×÷]""")
     private val formatter = DecimalFormat("#,##0.########")
 
     fun evaluateOrNull(raw: String): String? {
-        val trimmed = raw.trim()
+        // 1,200 is one number
+        val trimmed = raw.trim().replace(thousands, "")
         if (trimmed.length < 2) return null
         if (!allowedPattern.matches(trimmed)) return null
         if (!operatorPattern.containsMatchIn(trimmed)) return null

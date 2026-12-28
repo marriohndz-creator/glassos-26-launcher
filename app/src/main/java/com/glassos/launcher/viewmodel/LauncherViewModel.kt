@@ -1,5 +1,18 @@
 package com.glassos.launcher.viewmodel
 
+import com.glassos.launcher.search.HitKind
+import com.glassos.launcher.search.WebResults
+import com.glassos.launcher.search.WebLookup
+import com.glassos.launcher.search.QuickFacts
+import com.glassos.launcher.system.TorchSwitch
+import com.glassos.launcher.search.SongHistory
+import com.glassos.launcher.search.SearchText
+import com.glassos.launcher.search.SearchSources
+import com.glassos.launcher.search.SearchHit
+import com.glassos.launcher.search.SearchEngine
+import com.glassos.launcher.search.QuickAnswers
+import com.glassos.launcher.search.HitAction
+import android.content.Intent
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import android.app.Application
@@ -76,6 +89,8 @@ data class LauncherUiState(
     val isJiggleMode: Boolean = false,
     val isSpotlightOpen: Boolean = false,
     val spotlightQuery: String = "",
+    val spotlightHits: List<SearchHit> = emptyList(),
+    val spotlightWeb: WebResults = WebResults(),
     val openFolder: OpenFolderState? = null,
     val openCategoryLibrary: OpenCategoryState? = null,
     val contextMenuTarget: ContextMenuTarget? = null,
@@ -87,32 +102,20 @@ data class LauncherUiState(
     val hasLayoutBackup: Boolean = false
 ) {
     val spotlightMathResult: String?
-        get() = SpotlightMathEvaluator.evaluateOrNull(spotlightQuery)
-
-    val spotlightFilteredApps: List<AppInfo>
         get() {
-            val q = spotlightQuery.trim().lowercase()
-            if (q.isEmpty()) {
-                val recents = layout.recentLaunchedKeys.mapNotNull { appsByKey[it] }
-                return if (recents.size >= 8) recents.take(8)
-                else (recents + allApps.filter { it !in recents }).take(8)
-            }
-            val startsWith = mutableListOf<AppInfo>()
-            val contains = mutableListOf<AppInfo>()
-            for (app in allApps) {
-                val lbl = app.label.lowercase()
-                when {
-                    lbl.startsWith(q) -> startsWith.add(app)
-                    lbl.contains(q) || app.packageName.lowercase().contains(q) -> contains.add(app)
-                }
-            }
-            return (startsWith + contains).take(24)
+            val q = SearchText.fold(spotlightQuery)
+            return QuickAnswers.percent(q) ?: SpotlightMathEvaluator.evaluateOrNull(spotlightQuery)
         }
 }
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
     val iconCache = IconCache(application)
+    val search = SearchEngine(application)
+    val web = WebLookup(application)
+    private val torch = TorchSwitch(application)
+    private var searchJob: Job? = null
+    private var loadSourcesJob: Job? = null
     private val repository = AppRepository(application)
     private val layoutStore = LayoutStore(application)
     private var packageCallback: LauncherApps.Callback? = null
@@ -266,14 +269,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             // Bookkeeping waits until the system transition is over: it used to recompose Home mid-animation
             viewModelScope.launch {
                 delay(900)
+                searchJob?.cancel()
+                search.forget()
                 updateLayout { current ->
                     val updatedRecents = (listOf(app.key) + current.recentLaunchedKeys.filter { it != app.key }).take(12)
-                    current.copy(recentLaunchedKeys = updatedRecents)
+                    current.copy(recentLaunchedKeys = updatedRecents, usage = current.usage.withOpening(app.key))
                 }
                 _uiState.update {
                     it.copy(
                         isSpotlightOpen = false,
                         spotlightQuery = "",
+                        spotlightHits = emptyList(),
+                        spotlightWeb = WebResults(),
                         contextMenuTarget = null,
                         folderMenuTarget = null
                     )
@@ -319,14 +326,89 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 openFolder = null
             )
         }
+        loadSearchSources()
     }
 
     fun closeSpotlight() {
-        _uiState.update { it.copy(isSpotlightOpen = false, spotlightQuery = "") }
+        searchJob?.cancel()
+        loadSourcesJob?.cancel()
+        search.forget()
+        _uiState.update { it.copy(isSpotlightOpen = false, spotlightQuery = "", spotlightHits = emptyList(), spotlightWeb = WebResults()) }
+    }
+
+    /** Contacts, calendar and the rest are read when Spotlight opens and dropped when it closes. */
+    fun loadSearchSources() {
+        loadSourcesJob?.cancel()
+        loadSourcesJob = viewModelScope.launch {
+            val s = _uiState.value.layout.settings
+            search.load(SearchSources(s.searchContacts, s.searchCalendar, s.searchMusic), _uiState.value.allApps)
+            updateSpotlightQuery(_uiState.value.spotlightQuery)
+        }
     }
 
     fun updateSpotlightQuery(query: String) {
         _uiState.update { it.copy(spotlightQuery = query) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val hits = search.search(query)
+            _uiState.update { if (it.spotlightQuery == query) it.copy(spotlightHits = hits) else it }
+            if (!worthAskingTheWeb(query, hits)) return@launch
+            // Only once typing stops: half-written words are nobody else's business
+            delay(700)
+            val found = web.ask(query)
+            _uiState.update { if (it.spotlightQuery == query) it.copy(spotlightWeb = found) else it }
+        }
+    }
+
+    private fun worthAskingTheWeb(query: String, hits: List<SearchHit>): Boolean {
+        val state = _uiState.value
+        val q = SearchText.fold(query)
+        if (!state.layout.settings.searchWeb || q.length < 3 || search.isPrivate(hits)) return false
+        if (QuickFacts.money(q, web.localCurrency()) != null || QuickFacts.weatherPlace(q) != null) return true
+        if (QuickAnswers.phone(query) != null || QuickAnswers.convert(q) != null || QuickFacts.passwordLength(q) != null ||
+            QuickFacts.date(q, java.time.LocalDate.now()) != null || QuickFacts.clock(q, java.time.ZonedDateTime.now()) != null
+        ) return false
+        if (state.spotlightMathResult != null || hits.any { it.kind == HitKind.ACTION && it.score >= 1000 }) return false
+        // Looking for an app that is right here
+        return (search.rankApps(query, state.allApps, state.layout.usage).firstOrNull()?.second ?: 0) < 800
+    }
+
+    fun setWebSearch(enabled: Boolean) {
+        if (!enabled) _uiState.update { it.copy(spotlightWeb = WebResults()) }
+        updateSettings { it.copy(searchWeb = enabled) }
+    }
+
+    fun connectYouTube(pasted: String, onResult: (String) -> Unit) {
+        viewModelScope.launch { onResult(web.connectYouTube(pasted) ?: "Listo: YouTube ya aparece en Spotlight") }
+    }
+
+    fun clearRecentSearches() = updateLayout { it.copy(recentSearches = emptyList()) }
+
+    /** Returns false when nothing on this phone could do it. */
+    fun runHit(launcherContext: android.content.Context, action: HitAction): Boolean = when (action) {
+        is HitAction.Shortcut -> {
+            repository.launchShortcut(action.item)
+            true
+        }
+        HitAction.ToggleTorch -> torch.toggle()
+        is HitAction.Open -> action.intents.any { intent ->
+            runCatching {
+                launcherContext.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
+        }
+    }
+
+    fun setMusicSearch(enabled: Boolean) {
+        SongHistory.setEnabled(getApplication(), enabled)
+        updateSettings { it.copy(searchMusic = enabled) }
+    }
+
+    private fun Map<String, List<Int>>.withOpening(key: String): Map<String, List<Int>> {
+        val slot = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 3
+        val counted = List(8) { i -> (this[key]?.getOrNull(i) ?: 0) + if (i == slot) 1 else 0 }
+        // Halving now and then lets old habits fade
+        val next = this + (key to if (counted.sum() > 120) counted.map { it / 2 } else counted)
+        return if (next.size <= 150) next else next.entries.sortedByDescending { it.value.sum() }.take(120).associate { it.toPair() }
     }
 
     fun recordSpotlightSearch(query: String) {
