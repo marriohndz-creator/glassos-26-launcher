@@ -402,6 +402,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun undoEdit() {
         val before = undoSteps.removeLastOrNull() ?: return
+        sizingFrom = null
         lastTag = null
         val now = _uiState.value.layout
         undoneWidgets += now.widgetIds()
@@ -961,20 +962,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         showLastWidget()
     }
 
-    fun openWidgetOptions(widgetId: String?) = _uiState.update { it.copy(widgetOptionsId = widgetId) }
+    /** Home when the options were opened: each size is tried from there, so trying them all moves nothing for good. */
+    private var sizingFrom: PersistedLayout? = null
+
+    fun openWidgetOptions(widgetId: String?) {
+        sizingFrom = _uiState.value.layout.takeIf { widgetId != null }
+        _uiState.update { it.copy(widgetOptionsId = widgetId) }
+    }
 
     /** [memberId] may be any widget of a pile. */
-    fun changeWidget(memberId: String, tag: String? = null, change: (HomeWidgetItem) -> HomeWidgetItem) =
-        updateLayout(tag?.let { "$it:$memberId" }) { current ->
-            current.copy(widgets = current.widgets.map { top ->
-                val own = if (top.id == memberId) change(top) else top
-                own.copy(stack = own.stack.map { if (it.id == memberId) change(it) else it })
-            })
-        }
+    fun changeWidget(memberId: String, tag: String? = null, change: (HomeWidgetItem) -> HomeWidgetItem) {
+        fun PersistedLayout.changed() = copy(widgets = widgets.map { top ->
+            val own = if (top.id == memberId) change(top) else top
+            own.copy(stack = own.stack.map { if (it.id == memberId) change(it) else it })
+        })
+        sizingFrom = sizingFrom?.changed()
+        updateLayout(tag?.let { "$it:$memberId" }) { it.changed() }
+    }
 
-    fun resizeWidget(memberId: String, cols: Int, rows: Int) = updateLayout { current ->
-        val top = current.widgets.firstOrNull { w -> w.members().any { it.id == memberId } } ?: return@updateLayout current
-        layoutStore.grid(current.settings).resize(current, top.id, cols, rows)
+    fun resizeWidget(memberId: String, cols: Int, rows: Int) = updateLayout("size:$memberId") { current ->
+        val from = sizingFrom ?: current
+        val top = from.widgets.firstOrNull { w -> w.members().any { it.id == memberId } } ?: return@updateLayout current
+        val sized = layoutStore.grid(current.settings).resize(from, top.id, cols, rows)
+        current.copy(pages = sized.pages, widgets = sized.widgets)
     }
 
     /** Takes one widget out of its pile and gives it a place of its own. */

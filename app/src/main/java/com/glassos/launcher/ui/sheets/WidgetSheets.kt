@@ -281,7 +281,10 @@ fun WidgetGalleryOverlay(
                             val cols = if (w == 4) gridCols else w
                             Tile("$cols×$h", onClick = { onAdd(type, cols, h) }) {
                                 Shrunk((w * 86).dp, (h * 88 - 12).dp) {
-                                    preview(HomeWidgetItem("preview-${type.name}-$w-$h", type, WidgetSize.SMALL_2X2, cols = w, rows = h))
+                                    preview(HomeWidgetItem("preview-${type.name}-$w-$h", type, WidgetSize.SMALL_2X2, cols = w, rows = h).let {
+                                        // Clear glass over this light sheet would be white on white
+                                        if (ownClear(type, false) == 1f) it.copy(tint = 0xFF3D74B4, clear = 0.08f) else it
+                                    })
                                 }
                             }
                         }

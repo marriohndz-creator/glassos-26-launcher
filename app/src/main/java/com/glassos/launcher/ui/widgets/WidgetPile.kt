@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,7 +78,8 @@ fun WidgetPile(
             val pager = rememberPagerState(initialPage = (onTop[widget.id] ?: 0).coerceIn(0, members.lastIndex)) { members.size }
             LaunchedEffect(pager, widget.id) { snapshotFlow { pager.currentPage }.collect { onTop[widget.id] = it } }
             VerticalPager(
-                state = pager, key = { members.getOrNull(it)?.id ?: it }, pageSpacing = 10.dp,
+                state = pager, flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.2f),
+                key = { members.getOrNull(it)?.id ?: it }, pageSpacing = 10.dp,
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp))
             ) { page -> members.getOrNull(page)?.let { Card(it) } }
             Column(
