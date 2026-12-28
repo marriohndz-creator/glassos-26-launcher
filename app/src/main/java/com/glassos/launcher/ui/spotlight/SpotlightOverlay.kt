@@ -854,10 +854,10 @@ private fun HitKind.short() = when (this) {
 }
 
 /** The best result, whatever it is. */
-private sealed interface Hero {
+internal sealed interface Hero {
     data class Answer(val question: String, val answer: String) : Hero
     data class Hit(val hit: SearchHit) : Hero
-    data class App(val app: AppInfo, val shortcuts: List<AppShortcutItem>) : Hero
+    data class App(val app: AppInfo, val shortcuts: List<AppShortcutItem>, val note: String? = null) : Hero
 }
 
 // ---------------- Pieces ----------------
@@ -883,7 +883,7 @@ private fun Arriving(key: String, order: Int, entered: MutableSet<String>, conte
     ) { content() }
 }
 
-private fun floatingStyle(ink: Color) = TextStyle(
+internal fun floatingStyle(ink: Color) = TextStyle(
     shadow = Shadow(
         color = if (ink == Color.White) Color.Black.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.5f),
         offset = Offset(0f, 1.5f), blurRadius = 8f
@@ -901,7 +901,7 @@ private fun ColourCard(colour: Color, modifier: Modifier = Modifier, content: @C
 }
 
 @Composable
-private fun HeroCard(
+internal fun HeroCard(
     hero: Hero,
     iconCache: IconCache,
     iconStyle: IconStyle,
@@ -963,7 +963,7 @@ private fun HeroCard(
                     Icon(Icons.Rounded.ContentCopy, "Copiar", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
                 }
                 is Hero.App -> TopApp(
-                    shown.app, shown.shortcuts, iconCache, iconStyle, tintColor, glassIntensity,
+                    shown.app, shown.note, shown.shortcuts, iconCache, iconStyle, tintColor, glassIntensity,
                     onOpen = { onOpenApp(shown.app) },
                     onLongPress = { onLongPressApp(shown.app, it) },
                     onShortcut = { onRun(HitAction.Shortcut(it)) }
@@ -1067,7 +1067,7 @@ private fun Filters(groups: List<String>, picked: String?, onPick: (String?) -> 
 }
 
 @Composable
-private fun GroupTitle(text: String, start: Dp = 12.dp) {
+internal fun GroupTitle(text: String, start: Dp = 12.dp) {
     Text(
         text = text,
         color = LocalGlassInk.current.copy(alpha = 0.70f),
@@ -1161,6 +1161,7 @@ private fun AppGrid(
 @Composable
 private fun TopApp(
     app: AppInfo,
+    note: String?,
     shortcuts: List<AppShortcutItem>,
     iconCache: IconCache,
     iconStyle: IconStyle,
@@ -1190,7 +1191,7 @@ private fun TopApp(
                 app.label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text(app.category.displayName, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1)
+            Text(note ?: app.category.displayName, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 1)
         }
     }
     if (shortcuts.isNotEmpty()) Row(
@@ -1205,7 +1206,7 @@ private fun TopApp(
 }
 
 @Composable
-private fun AppTile(
+internal fun AppTile(
     app: AppInfo, size: Dp, iconCache: IconCache, iconStyle: IconStyle, tintColor: Color, glassIntensity: Float
 ) {
     val live = if (LocalIconPackPackage.current == null) Ios26IconPack.liveIconTypeFor(app) else null
@@ -1313,7 +1314,7 @@ private fun RemoteImage(address: String, modifier: Modifier) {
 val LocalSpotlightApps = androidx.compose.runtime.staticCompositionLocalOf<Map<String, AppInfo>> { emptyMap() }
 
 @Composable
-private fun HitRow(
+internal fun HitRow(
     hit: SearchHit,
     iconCache: IconCache,
     iconStyle: IconStyle,

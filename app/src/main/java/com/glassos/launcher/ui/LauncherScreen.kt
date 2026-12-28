@@ -122,6 +122,7 @@ import com.glassos.launcher.ui.components.LocalOutgoingIconKey
 import com.glassos.launcher.ui.components.LocalSystemSnapshot
 import com.glassos.launcher.ui.home.HomePageGrid
 import com.glassos.launcher.ui.library.AppLibraryPage
+import com.glassos.launcher.ui.library.libraryGroups
 import com.glassos.launcher.ui.library.ExpandedCategoryOverlay
 import com.glassos.launcher.ui.sheets.CustomizeLauncherOverlay
 import com.glassos.launcher.ui.sheets.FolderPickerOverlay
@@ -453,6 +454,24 @@ fun LauncherScreen(
 
     // The system animates the app window out of the icon; Home recedes behind it at the same time
     val launchJob = remember { mutableStateOf<Job?>(null) }
+    // ---- App Library ----
+    val libraryGroups = remember(state.categorizedApps, state.badgesByPackage, state.layout.usage, settings.enableBadges) {
+        libraryGroups(
+            state.categorizedApps, state.allApps,
+            if (settings.enableBadges) state.badgesByPackage else emptyMap(), state.layout.usage
+        )
+    }
+    val launcherSince = remember {
+        runCatching { activityContext.packageManager.getPackageInfo(activityContext.packageName, 0).firstInstallTime }.getOrDefault(0L)
+    }
+    // Installed in the last two weeks and still waiting to be opened. What came before the launcher is not new.
+    val newApps = remember(state.allApps, state.layout.usage) {
+        val since = maxOf(launcherSince, System.currentTimeMillis() - 14L * 86_400_000L)
+        state.allApps.filter {
+            it.installedAt > since && it.key !in state.layout.usage && it.key !in state.layout.recentLaunchedKeys
+        }.map { it.key }.toSet()
+    }
+
     val launchFromIcon: (AppInfo, Rect?) -> Unit = { app, rect ->
         launchJob.value?.cancel()
         val resolved = rect ?: iconBoundsRegistry.visibleRect(app.key)
@@ -843,11 +862,20 @@ fun LauncherScreen(
                             )
                         } else {
                             AppLibraryPage(
-                                categorizedApps = state.categorizedApps,
+                                groups = libraryGroups,
                                 allApps = state.allApps,
-                                suggestedApps = remember(state.layout.recentLaunchedKeys, state.appsByKey) {
-                                    state.layout.recentLaunchedKeys.mapNotNull { state.appsByKey[it] }.take(4)
+                                usage = state.layout.usage,
+                                // Looked up again on every visit: the hour may have changed
+                                suggestedApps = remember(state.layout.usage, state.appsByKey, pagerState.settledPage) {
+                                    viewModel.search.suggest(
+                                        state.allApps, state.layout.recentLaunchedKeys, state.layout.usage,
+                                        java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                                    ).take(4)
                                 },
+                                newApps = newApps,
+                                search = viewModel.search,
+                                onPage = pagerState.settledPage == page,
+                                covered = hasBlockingOverlay,
                                 iconCache = viewModel.iconCache,
                                 iconStyle = settings.iconStyle,
                                 tintColor = tintColor,
@@ -859,7 +887,12 @@ fun LauncherScreen(
                                 onLongPressApp = { app, rect ->
                                     viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
                                 },
-                                onExpandCategory = { cat, rect -> viewModel.openLibraryCategory(cat, rect) }
+                                onExpandGroup = { title, rect -> viewModel.openLibraryCategory(title, rect) },
+                                onRun = { action ->
+                                    if (!viewModel.runHit(activityContext, action)) {
+                                        Toast.makeText(activityContext, "Tu teléfono no tiene una app para esto", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             )
                         }
                     }
@@ -932,11 +965,10 @@ fun LauncherScreen(
 
             // --- OVERLAY 2: EXPANDED APP LIBRARY CATEGORY ---
             val openCat = state.openCategoryLibrary
-            val categoryApps = remember(openCat?.category, state.categorizedApps) {
-                state.categorizedApps.firstOrNull { it.first == openCat?.category }?.second.orEmpty()
-            }
+            val categoryApps = libraryGroups.firstOrNull { it.title == openCat?.title }?.apps.orEmpty()
             ExpandedCategoryOverlay(
-                category = openCat?.category,
+                title = openCat?.title,
+                newApps = newApps,
                 sourceBounds = openCat?.sourceBounds,
                 apps = categoryApps,
                 iconCache = viewModel.iconCache,

@@ -73,7 +73,7 @@ data class OpenFolderState(
 
 @Immutable
 data class OpenCategoryState(
-    val category: AppCategory,
+    val title: String,
     val sourceBounds: Rect? = null
 )
 
@@ -434,10 +434,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(openFolder = null) }
     }
 
-    fun openLibraryCategory(category: AppCategory?, sourceBounds: Rect? = null) {
+    fun openLibraryCategory(title: String?, sourceBounds: Rect? = null) {
         _uiState.update {
             it.copy(
-                openCategoryLibrary = category?.let { c -> OpenCategoryState(c, sourceBounds) }
+                openCategoryLibrary = title?.let { OpenCategoryState(it, sourceBounds) }
             )
         }
     }
