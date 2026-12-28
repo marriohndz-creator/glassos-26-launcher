@@ -421,11 +421,10 @@ fun SpotlightOverlay(
                 ) else Modifier
             )
     ) {
-        // ---- Nothing typed: everything floats over the blurred wallpaper, closest to the thumb first ----
+        // ---- Nothing typed: everything floats over the blurred wallpaper, from the top down ----
         if (floating) CompositionLocalProvider(LocalGlassInk provides floatingInk) {
             LazyColumn(
                 userScrollEnabled = isOpen && !writing,
-                reverseLayout = true,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .widthIn(max = 560.dp)
@@ -437,12 +436,12 @@ fun SpotlightOverlay(
                         val p = ((progress() - 0.50f) / 0.50f).coerceIn(0f, 1.05f)
                         val s = sheet()
                         alpha = p.coerceAtMost(1f) * (1f - s * 1.7f).coerceAtLeast(0f)
-                        translationY = (1f - p) * 46.dp.toPx() - s * 26.dp.toPx()
+                        translationY = (p - 1f) * 46.dp.toPx() - s * 26.dp.toPx()
                         scaleX = 0.94f + 0.06f * p
                         scaleY = 0.94f + 0.06f * p
                     },
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom)
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 item(key = "suggestions") {
                     Column {
