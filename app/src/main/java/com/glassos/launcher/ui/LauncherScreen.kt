@@ -1103,7 +1103,7 @@ fun LauncherScreen(
                 onTidyHome = { viewModel.tidyHome() },
                 onRestoreHome = { viewModel.restorePreviousHome() },
                 onToggleSearchSource = onToggleSearchSource,
-                hasYouTubeKey = viewModel.web.hasYouTubeKey.collectAsStateWithLifecycle().value,
+                hasYouTubeKey = viewModel.web.hasYouTubeKey.collectAsState().value,
                 onConnectYouTube = { pasted, done -> viewModel.connectYouTube(pasted, done) },
                 onDisconnectYouTube = { viewModel.web.disconnectYouTube() }
             )
