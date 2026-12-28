@@ -37,6 +37,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.glassos.launcher.ui.home.HomeDrag
+import com.glassos.launcher.ui.home.CarriedPiece
+import com.glassos.launcher.ui.home.carriesHomePieces
+import com.glassos.launcher.ui.home.homeIconSize
+import com.glassos.launcher.ui.components.IosFolderTile
+import com.glassos.launcher.ui.widgets.IosWidgetCard
+import com.glassos.launcher.ui.spotlight.AppTile
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollConfiguration
@@ -190,7 +200,10 @@ fun LauncherScreen(
         customWallpaperVersion = settings.customWallpaperVersion
     )
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
-    val homePageCount = state.layout.pages.size.coerceAtLeast(1)
+    val drag = remember { HomeDrag() }
+    // While something is in the air, Home shows how it would end up
+    val home = drag.shown ?: state.layout
+    val homePageCount = home.pages.size.coerceAtLeast(1)
     val totalPages = homePageCount + 1 // Last page = App Library
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
 
@@ -243,7 +256,35 @@ fun LauncherScreen(
         )
     )
 
-    var isDraggingItem by remember { mutableStateOf(false) }
+    val homeGrid = remember(settings.columns, settings.showLabels, settings.largeIcons) { viewModel.gridFor(settings) }
+    LaunchedEffect(homeGrid.rows, state.isLoaded) { viewModel.fitHome() }
+    drag.pager = pagerState
+    drag.grid = homeGrid
+    drag.density = density
+    drag.iconSize = homeIconSize(settings)
+    drag.home = state.layout
+    drag.appsByKey = state.appsByKey
+    LaunchedEffect(state.isJiggleMode) { if (!state.isJiggleMode) drag.chosen = emptySet() }
+    DisposableEffect(viewModel, pagerState) {
+        viewModel.onPagesKept = { kept ->
+            val now = pagerState.currentPage
+            // Past the pages is the App Library
+            val target = kept.count { it < now }.coerceAtMost(if (now >= drag.home.pages.size) kept.size else kept.lastIndex)
+            if (target != now) pagerState.requestScrollToPage(target)
+        }
+        viewModel.onShowPage = { page ->
+            if (page != pagerState.currentPage) scope.launch {
+                withFrameNanos { }
+                pagerState.animateScrollToPage(page, animationSpec = IosMotion.fluid())
+            }
+        }
+        viewModel.onForgetWidgets = { ids -> ids.forEach { widgetHostManager?.deleteAppWidgetId(it) } }
+        onDispose {
+            viewModel.onPagesKept = null
+            viewModel.onShowPage = null
+            viewModel.onForgetWidgets = null
+        }
+    }
 
     // Live root-coordinate registry of all Home & Dock icons
     val iconBoundsRegistry = remember { IconRegistry() }
@@ -383,6 +424,7 @@ fun LauncherScreen(
     LaunchedEffect(homePressEvents) {
         homePressEvents.collect {
             outgoingAppKey = null
+            drag.cancel()
             viewModel.handleBackPress()
             viewModel.closeSpotlight()
             viewModel.closeFolder()
@@ -465,8 +507,8 @@ fun LauncherScreen(
         }
     }
 
-    val dockApps = remember(state.layout.dockAppKeys, state.appsByKey) {
-        state.layout.dockAppKeys.mapNotNull { state.appsByKey[it] }
+    val dockApps = remember(home.dockAppKeys, state.appsByKey) {
+        home.dockAppKeys.mapNotNull { state.appsByKey[it] }
     }
 
     val allExistingFolders = remember(state.layout.pages) {
@@ -530,8 +572,10 @@ fun LauncherScreen(
 
     val opticalMotion = rememberLiveOpticalMotion()
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    // Glides when a page is added or goes away, instead of making the wallpaper jump
+    val pageSpan = animateFloatAsState((totalPages - 1).coerceAtLeast(1).toFloat(), IosMotion.standard(), label = "pageSpan")
     opticalMotion.pageProvider = {
-        val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
+        val maxIdx = pageSpan.value.coerceAtLeast(1f)
         ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx).coerceIn(0f, 1f)
     }
     opticalMotion.wallpaperShiftProvider = {
@@ -608,6 +652,17 @@ fun LauncherScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { drag.layer = it }
+                    .carriesHomePieces(
+                        drag = drag,
+                        enabled = !hasBlockingOverlay && !isAppLibraryPage,
+                        editing = state.isJiggleMode,
+                        haptics = settings.enableHaptics,
+                        onLift = { viewModel.setJiggleMode(true) },
+                        onDrop = {
+                            drag.drop(scope, view, settings.enableHaptics) { viewModel.commitHome(it) }
+                        }
+                    )
                     .graphicsLayer {
                         val d = depth()
                         val combinedScale = (1f - 0.05f * d) * homeMotion.homeScale
@@ -770,6 +825,34 @@ fun LauncherScreen(
                                 }
                             }
 
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.canUndo) LiquidGlassSurface(
+                                modifier = Modifier
+                                    .liquidPress(
+                                        shape = CircleShape,
+                                        haptic = settings.enableHaptics,
+                                        onClick = {
+                                            viewModel.undoEdit()
+                                            val last = viewModel.uiState.value.layout.pages.lastIndex.coerceAtLeast(0)
+                                            if (pagerState.currentPage > last) pagerState.requestScrollToPage(last)
+                                        }
+                                    )
+                                    .size(34.dp),
+                                shape = CircleShape,
+                                intensity = 0.68f,
+                                elevation = 8.dp,
+                                kind = LiquidGlassKind.LENS
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                        contentDescription = "Deshacer",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
                             LiquidGlassSurface(
                                 modifier = Modifier
                                     .liquidPress(
@@ -795,6 +878,7 @@ fun LauncherScreen(
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
@@ -802,7 +886,7 @@ fun LauncherScreen(
                     HorizontalPager(
                         state = pagerState,
                         flingBehavior = iosFlingBehavior,
-                        userScrollEnabled = !isDraggingItem && !hasBlockingOverlay,
+                        userScrollEnabled = drag.held == null && !hasBlockingOverlay,
                         beyondViewportPageCount = 1,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -815,12 +899,14 @@ fun LauncherScreen(
                         // Pages slide flat, like iOS. The old scale + alpha also forced each page through an
                         // offscreen buffer during the swipe
                         if (page < homePageCount) {
-                            val pageItems = state.layout.pages.getOrElse(page) { emptyList() }
-                            val pageWidgets = remember(state.layout.widgets, page) {
-                                state.layout.widgets.filter { it.pageIndex == page }
+                            val pageItems = home.pages.getOrElse(page) { emptyList() }
+                            val pageWidgets = remember(home.widgets, page) {
+                                home.widgets.filter { it.pageIndex == page }
                             }
                             HomePageGrid(
                                 pageIndex = page,
+                                grid = homeGrid,
+                                drag = drag,
                                 items = pageItems,
                                 widgets = pageWidgets,
                                 appsByKey = state.appsByKey,
@@ -848,17 +934,10 @@ fun LauncherScreen(
                                 },
                                 onLongPressEmpty = { viewModel.setJiggleMode(!state.isJiggleMode) },
                                 onTapEmptyInJiggle = { viewModel.setJiggleMode(false) },
-                                onSwapItems = { from, to -> viewModel.swapItemsOnPage(page, from, to) },
-                                onMergeIntoFolder = { dragged, target -> viewModel.mergeAppsIntoFolder(page, dragged, target) },
                                 onRemoveAppInJiggle = { app, rect ->
                                     viewModel.showContextMenu(app, page, null, isInDock = false, sourceBounds = rect)
                                 },
-                                onRemoveWidget = { widgetId ->
-                                    val removedAndroidId = viewModel.removeWidget(widgetId)
-                                    if (removedAndroidId != null) {
-                                        widgetHostManager?.deleteAppWidgetId(removedAndroidId)
-                                    }
-                                },
+                                onRemoveWidget = { viewModel.removeWidget(it) },
                                 onWidgetClick = { widget ->
                                     if (state.isJiggleMode) return@HomePageGrid
                                     when (widget.type) {
@@ -893,8 +972,7 @@ fun LauncherScreen(
                                         BuiltInWidgetType.BATTERY -> viewModel.setSettingsOpen(true)
                                         BuiltInWidgetType.ANDROID_WIDGET -> Unit
                                     }
-                                },
-                                onDraggingStateChange = { dragging -> isDraggingItem = dragging }
+                                }
                             )
                         } else {
                             AppLibraryPage(
@@ -958,8 +1036,13 @@ fun LauncherScreen(
                         enableBadges = settings.enableBadges,
                         enableHaptics = settings.enableHaptics,
                         isJiggleMode = state.isJiggleMode,
+                        chosen = drag.chosen,
+                        heldKeys = drag.held?.keys.orEmpty(),
+                        onIconsPlaced = { drag.dock = it },
                         onSearchPillClick = { viewModel.openSpotlight() },
-                        onLaunchApp = launchFromIcon,
+                        onLaunchApp = { app, rect ->
+                            if (state.isJiggleMode) drag.choose(app.key) else launchFromIcon(app, rect)
+                        },
                         onLongPressApp = { app, rect ->
                             viewModel.showContextMenu(app, null, null, isInDock = true, sourceBounds = rect)
                         },
@@ -973,6 +1056,38 @@ fun LauncherScreen(
                                     homeMotion.dockDrop() * 26.dp.toPx()
                             }
                     )
+                }
+
+                CarriedPiece(drag, settings.enableHaptics, scope) { piece ->
+                    val widget = piece.widget
+                    if (widget != null) IosWidgetCard(
+                        widget = widget,
+                        snapshot = snapshot,
+                        weather = weather,
+                        mediaState = mediaState,
+                        mediaController = mediaController,
+                        glassIntensity = settings.glassIntensity,
+                        isJiggleMode = false,
+                        onRemove = {},
+                        onClick = {},
+                        modifier = Modifier.fillMaxSize()
+                    ) else when (val item = piece.items.first()) {
+                        is HomeItem.AppSlot -> state.appsByKey[item.appKey]?.let {
+                            AppTile(it, homeIconSize(settings), viewModel.iconCache, settings.iconStyle, tintColor, settings.glassIntensity)
+                        }
+                        is HomeItem.FolderSlot -> IosFolderTile(
+                            folder = item,
+                            appsByKey = state.appsByKey,
+                            iconCache = viewModel.iconCache,
+                            iconStyle = settings.iconStyle,
+                            tintColor = tintColor,
+                            glassIntensity = settings.glassIntensity,
+                            iconSize = homeIconSize(settings),
+                            showLabel = false,
+                            onClick = {},
+                            onLongClick = {}
+                        )
+                    }
                 }
             }
 

@@ -98,10 +98,9 @@ fun IosWidgetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val widgetHeight = 154.dp
     val shape = RoundedCornerShape(26.dp)
 
-    Box(modifier = modifier.height(widgetHeight)) {
+    Box(modifier = modifier) {
         when (widget.type) {
             BuiltInWidgetType.ANDROID_WIDGET -> {
                 RealAndroidWidgetCard(
@@ -152,6 +151,10 @@ fun IosWidgetCard(
         }
 
         if (isJiggleMode) {
+            // While editing, touches move the widget instead of using it
+            if (widget.type == BuiltInWidgetType.ANDROID_WIDGET) Box(
+                Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {}
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)

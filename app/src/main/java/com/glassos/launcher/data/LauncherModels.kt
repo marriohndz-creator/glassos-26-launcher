@@ -35,16 +35,25 @@ data class AppShortcutItem(
     val label: String
 )
 
+/** A cell of the Home grid, counted from the top left. */
+@Serializable
+@Immutable
+data class Spot(val col: Int, val row: Int)
+
 @Serializable
 sealed interface HomeItem {
     val id: String
+
+    /** Null until [HomeGrid.settle] gives it a place. */
+    val spot: Spot?
 
     @Serializable
     @SerialName("app")
     @Immutable
     data class AppSlot(
         override val id: String,
-        val appKey: String
+        val appKey: String,
+        override val spot: Spot? = null
     ) : HomeItem
 
     @Serializable
@@ -53,7 +62,8 @@ sealed interface HomeItem {
     data class FolderSlot(
         override val id: String,
         val name: String,
-        val appKeys: List<String>
+        val appKeys: List<String>,
+        override val spot: Spot? = null
     ) : HomeItem
 }
 
@@ -82,7 +92,9 @@ data class HomeWidgetItem(
     val size: WidgetSize,
     val pageIndex: Int = 0,
     val noteText: String = "Toca para escribir una nota rápida…",
-    val appWidgetId: Int? = null
+    val appWidgetId: Int? = null,
+    /** Its top left cell. */
+    val spot: Spot? = null
 )
 
 @Serializable

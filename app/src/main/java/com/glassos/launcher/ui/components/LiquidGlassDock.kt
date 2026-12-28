@@ -38,6 +38,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.key
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import com.glassos.launcher.data.HomeGrid
+import kotlin.math.roundToInt
 import com.glassos.launcher.data.AppInfo
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.IconStyle
@@ -64,6 +73,10 @@ fun LiquidGlassDockArea(
     enableBadges: Boolean,
     enableHaptics: Boolean,
     isJiggleMode: Boolean,
+    chosen: Set<String>,
+    /** In the air right now; its place in the Dock is kept empty. */
+    heldKeys: Set<String>,
+    onIconsPlaced: (LayoutCoordinates) -> Unit,
     onSearchPillClick: () -> Unit,
     onLaunchApp: (AppInfo, Rect?) -> Unit,
     onLongPressApp: (AppInfo, Rect?) -> Unit,
@@ -80,13 +93,14 @@ fun LiquidGlassDockArea(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Smart iOS 26 Lens Pill: clear glass capsule
-        val showDots = isScrollingPages || !showSearchPill
+        val showDots = isScrollingPages || (!showSearchPill && !isJiggleMode)
         LiquidGlassSurface(
             modifier = Modifier
                 // Spotlight draws the pill itself while it stretches into the search bar
                 .graphicsLayer { alpha = if (pillHidden()) 0f else 1f }
                 .onGloballyPositioned { onPillPlaced(it.boundsInRoot()) }
                 .liquidPress(
+                    enabled = !isJiggleMode,
                     shape = CircleShape,
                     haptic = enableHaptics,
                     onClick = onSearchPillClick
@@ -128,6 +142,19 @@ fun LiquidGlassDockArea(
                             )
                         }
                     }
+                } else if (isJiggleMode) {
+                    Box(modifier = Modifier.height(27.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = when (chosen.size) {
+                                0 -> "Toca varias apps para moverlas juntas"
+                                1 -> "1 elegida · toca más o arrástrala"
+                                else -> "${chosen.size} elegidas · arrastra una"
+                            },
+                            color = Color.White.copy(alpha = 0.96f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -165,15 +192,18 @@ fun LiquidGlassDockArea(
             elevation = 16.dp,
             bezelScale = 1.1f
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 88.dp)
-                    .padding(horizontal = 8.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 8.dp, vertical = 14.dp)
+                    .onGloballyPositioned(onIconsPlaced)
             ) {
-                dockApps.take(4).forEach { app ->
+                val shown = dockApps.take(HomeGrid.DOCK_SIZE)
+                val icon = with(LocalDensity.current) { DOCK_ICON.toPx() }
+                val gap = (constraints.maxWidth - shown.size * icon) / (shown.size + 1)
+                shown.forEachIndexed { i, app -> key(app.key) {
+                    val x = animateFloatAsState(gap + (icon + gap) * i, IosMotion.standard(), label = "dockSlot")
                     val badge = if (enableBadges) badgesByPackage[app.packageName] ?: 0 else 0
                     IosAppIcon(
                         app = app,
@@ -181,19 +211,25 @@ fun LiquidGlassDockArea(
                         iconStyle = iconStyle,
                         tintColor = tintColor,
                         glassIntensity = glassIntensity,
-                        iconSize = 60.dp,
+                        iconSize = DOCK_ICON,
                         showLabel = false,
                         badgeCount = badge,
                         isJiggleMode = isJiggleMode,
+                        isChosen = app.key in chosen,
                         enableHaptics = enableHaptics,
                         onClick = { rect -> onLaunchApp(app, rect) },
                         onLongClick = { rect -> onLongPressApp(app, rect) },
                         onRemoveInJiggle = if (isJiggleMode) {
                             { onRemoveFromDock(app) }
-                        } else null
+                        } else null,
+                        modifier = Modifier
+                            .offset { IntOffset(x.value.roundToInt(), 0) }
+                            .graphicsLayer { alpha = if (app.key in heldKeys) 0f else 1f }
                     )
-                }
+                } }
             }
         }
     }
 }
+
+internal val DOCK_ICON = 60.dp

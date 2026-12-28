@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -198,6 +199,7 @@ fun IosAppIcon(
     labelColor: Color? = null,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
+    isChosen: Boolean = false,
     enableHaptics: Boolean = true,
     onClick: (Rect?) -> Unit,
     onLongClick: (Rect?) -> Unit,
@@ -339,6 +341,20 @@ fun IosAppIcon(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
+                }
+            }
+
+            if (isChosen) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 5.dp, y = 5.dp)
+                        .size(24.dp)
+                        .background(GlassPalette.AccentBlue, CircleShape)
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Check, "Elegida", tint = Color.White, modifier = Modifier.size(15.dp))
                 }
             }
 

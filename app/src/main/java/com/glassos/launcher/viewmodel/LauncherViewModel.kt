@@ -39,6 +39,7 @@ import com.glassos.launcher.data.LayoutStore
 import com.glassos.launcher.data.PersistedLayout
 import com.glassos.launcher.data.SpotlightMathEvaluator
 import com.glassos.launcher.data.WidgetSize
+import com.glassos.launcher.data.at
 import com.glassos.launcher.system.NotificationBadgeStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,7 +112,9 @@ data class LauncherUiState(
     val categoryPickerAppKey: String? = null,
     val categoryEdit: CategoryEdit? = null,
     val libraryPanel: LibraryPanel? = null,
-    val hasLayoutBackup: Boolean = false
+    val hasLayoutBackup: Boolean = false,
+    /** There is something to undo since Home editing started. */
+    val canUndo: Boolean = false
 ) {
     val spotlightMathResult: String?
         get() {
@@ -136,6 +139,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var refreshJob: Job? = null
     private var refreshPending = false
     private var dockPackages: List<String?> = emptyList()
+    private var menuJob: Job? = null
+
+    /** Home as it was before each change made while editing. */
+    private val undoSteps = ArrayDeque<PersistedLayout>()
+    private val undoneWidgets = mutableSetOf<Int>()
+
+    /** Called just before empty pages go away, with the ones that stay, so the page in view does not change. */
+    var onPagesKept: ((List<Int>) -> Unit)? = null
+    var onShowPage: ((Int) -> Unit)? = null
+
+    /** Android widgets that are gone for good once nothing can be undone. */
+    var onForgetWidgets: ((Set<Int>) -> Unit)? = null
 
     private val _uiState = MutableStateFlow(LauncherUiState())
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -221,7 +236,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val known = _uiState.value.appsByKey.keys
             val added = apps.mapTo(HashSet()) { it.key }.apply { removeAll(known) }
             val reconciled = layoutStore.reconcileWithInstalledApps(
-                _uiState.value.layout, apps, dockPackages, keep, added
+                _uiState.value.layout, apps, dockPackages, keep, added, keepEmpty = _uiState.value.isJiggleMode
             )
             updateAppState(apps, reconciled, packs)
             schedulePersist()
@@ -251,9 +266,35 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun updateLayout(transform: (PersistedLayout) -> PersistedLayout) {
-        val next = transform(_uiState.value.layout)
-        _uiState.update { it.copy(layout = next) }
+        val before = _uiState.value.layout
+        val next = transform(before)
+        if (_uiState.value.isJiggleMode && !before.sameHomeAs(next)) {
+            undoSteps.addLast(before)
+            if (undoSteps.size > 30) undoneWidgets += undoSteps.removeFirst().widgets.mapNotNull { it.appWidgetId }
+        }
+        _uiState.update { it.copy(layout = next, canUndo = undoSteps.isNotEmpty()) }
         schedulePersist()
+    }
+
+    private fun PersistedLayout.sameHomeAs(other: PersistedLayout) =
+        pages == other.pages && widgets == other.widgets && dockAppKeys == other.dockAppKeys
+
+    fun gridFor(settings: LauncherSettings) = layoutStore.grid(settings)
+
+    /** The text size or the navigation bar may have changed the number of rows. */
+    fun fitHome() {
+        if (!_uiState.value.isLoaded) return
+        val layout = _uiState.value.layout
+        if (reflow(layout) != layout) updateLayout(::reflow)
+    }
+
+    private fun reflow(layout: PersistedLayout): PersistedLayout {
+        if (_uiState.value.isJiggleMode) return layoutStore.reflowPages(layout, keepEmpty = true)
+        val grid = layoutStore.grid(layout.settings)
+        val settled = grid.settle(layout)
+        val kept = grid.keptPages(settled)
+        if (kept.size < settled.pages.size) onPagesKept?.invoke(kept)
+        return grid.withoutEmptyPages(settled)
     }
 
     private fun schedulePersist() {
@@ -318,20 +359,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // --- Overlays & Modes ---
 
     fun setJiggleMode(enabled: Boolean) {
+        menuJob?.cancel()
+        if (enabled != _uiState.value.isJiggleMode) {
+            if (!enabled) finishEditing()
+            undoSteps.clear()
+        }
         _uiState.update {
             it.copy(
                 isJiggleMode = enabled,
+                canUndo = false,
                 contextMenuTarget = null,
                 folderMenuTarget = null
             )
         }
     }
 
+    private fun finishEditing() {
+        _uiState.update { it.copy(isJiggleMode = false) }
+        val layout = _uiState.value.layout
+        val done = reflow(layout)
+        if (done != layout) {
+            _uiState.update { it.copy(layout = done) }
+            schedulePersist()
+        }
+        // Removed or undone while editing; until now they could have come back
+        val gone = undoSteps.flatMap { step -> step.widgets.mapNotNull { it.appWidgetId } }.toSet() + undoneWidgets -
+            done.widgets.mapNotNull { it.appWidgetId }.toSet()
+        undoneWidgets.clear()
+        if (gone.isNotEmpty()) onForgetWidgets?.invoke(gone)
+    }
+
+    fun undoEdit() {
+        val before = undoSteps.removeLastOrNull() ?: return
+        val now = _uiState.value.layout
+        undoneWidgets += now.widgets.mapNotNull { it.appWidgetId }
+        // Settled again in case the number of columns changed in between
+        val restored = reflow(
+            now.copy(
+                pages = before.pages, widgets = before.widgets, dockAppKeys = before.dockAppKeys,
+                hiddenFromHomeKeys = before.hiddenFromHomeKeys
+            )
+        )
+        _uiState.update {
+            it.copy(
+                layout = restored,
+                canUndo = undoSteps.isNotEmpty()
+            )
+        }
+        schedulePersist()
+    }
+
+    /** What the finger just dropped. Only Home itself changes; the rest of the layout may be newer. */
+    fun commitHome(home: PersistedLayout) = updateLayout {
+        it.copy(pages = home.pages, widgets = home.widgets, dockAppKeys = home.dockAppKeys)
+    }
+
     fun openSpotlight() {
+        setJiggleMode(false)
         _uiState.update {
             it.copy(
                 isSpotlightOpen = true,
-                isJiggleMode = false,
                 contextMenuTarget = null,
                 folderMenuTarget = null,
                 openFolder = null
@@ -474,7 +561,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         sourceBounds: Rect? = null
     ) {
         val onHome = isInDock || pageIndex != null || isAppOnHomeScreen(app.key)
-        viewModelScope.launch {
+        menuJob?.cancel()
+        menuJob = viewModelScope.launch {
             // Binder call to the system: off the main thread so the long press never stalls a frame
             val shortcuts = withContext(Dispatchers.IO) { repository.getAppShortcuts(app.packageName) }
             _uiState.update {
@@ -495,6 +583,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissContextMenu() {
+        menuJob?.cancel()
         _uiState.update { it.copy(contextMenuTarget = null) }
     }
 
@@ -549,21 +638,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // --- Layout Editing (Move, Reorder, Hide/Restore, Dock, Folders) ---
 
-    fun swapItemsOnPage(pageIndex: Int, fromIndex: Int, toIndex: Int) {
-        updateLayout { current ->
-            if (pageIndex !in current.pages.indices) return@updateLayout current
-            val page = current.pages[pageIndex].toMutableList()
-            if (fromIndex !in page.indices || toIndex !in page.indices || fromIndex == toIndex) {
-                return@updateLayout current
-            }
-            val item = page.removeAt(fromIndex)
-            page.add(toIndex, item)
-            val newPages = current.pages.toMutableList()
-            newPages[pageIndex] = page
-            current.copy(pages = newPages)
-        }
-    }
-
     fun moveAppToNextPage(fromPage: Int, appKey: String) {
         updateLayout { current ->
             if (fromPage !in current.pages.indices) return@updateLayout current
@@ -578,8 +652,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             while (pages.size <= toPage) {
                 pages.add(mutableListOf())
             }
-            pages[toPage].add(item)
-            layoutStore.reflowPages(current.copy(pages = pages))
+            pages[toPage].add(item.at(null))
+            reflow(current.copy(pages = pages))
         }
         dismissContextMenu()
     }
@@ -589,7 +663,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val cleanedPages = removeAppFromPages(current.pages, appKey)
             val cleanedDock = current.dockAppKeys.filter { it != appKey }
             val hidden = (current.hiddenFromHomeKeys + appKey).distinct()
-            layoutStore.reflowPages(
+            reflow(
                 current.copy(
                     pages = cleanedPages,
                     dockAppKeys = cleanedDock,
@@ -610,7 +684,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (pages.isEmpty()) pages.add(mutableListOf())
             val pageIdx = targetPageIndex.coerceIn(0, pages.lastIndex)
             pages[pageIdx].add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
-            layoutStore.reflowPages(
+            reflow(
                 current.copy(
                     pages = pages,
                     hiddenFromHomeKeys = cleanedHidden
@@ -628,7 +702,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val pages = current.pages.map { it.toMutableList() }.toMutableList()
                 if (pages.isEmpty()) pages.add(mutableListOf())
                 pages[0].add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
-                layoutStore.reflowPages(
+                reflow(
                     current.copy(dockAppKeys = newDock, pages = pages, hiddenFromHomeKeys = cleanedHidden)
                 )
             } else {
@@ -640,7 +714,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     pages[0].add(HomeItem.AppSlot(UUID.randomUUID().toString(), displaced))
                 }
                 newDock.add(appKey)
-                layoutStore.reflowPages(
+                reflow(
                     current.copy(dockAppKeys = newDock, pages = pages, hiddenFromHomeKeys = cleanedHidden)
                 )
             }
@@ -676,44 +750,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     )
                 )
             }
-            layoutStore.reflowPages(
+            reflow(
                 current.copy(pages = cleanedPages, dockAppKeys = cleanedDock, hiddenFromHomeKeys = cleanedHidden)
             )
         }
         openFolderPickerForApp(null)
-    }
-
-    fun mergeAppsIntoFolder(pageIndex: Int, draggedIndex: Int, targetIndex: Int) {
-        updateLayout { current ->
-            if (pageIndex !in current.pages.indices) return@updateLayout current
-            val page = current.pages[pageIndex].toMutableList()
-            if (draggedIndex !in page.indices || targetIndex !in page.indices || draggedIndex == targetIndex) {
-                return@updateLayout current
-            }
-            val dragged = page[draggedIndex]
-            val target = page[targetIndex]
-            val draggedAppKey = (dragged as? HomeItem.AppSlot)?.appKey ?: return@updateLayout current
-
-            val replacement: HomeItem.FolderSlot = when (target) {
-                is HomeItem.AppSlot -> {
-                    val catName = _uiState.value.appsByKey[target.appKey]?.category?.displayName ?: "Carpeta"
-                    HomeItem.FolderSlot(
-                        id = UUID.randomUUID().toString(),
-                        name = catName,
-                        appKeys = listOf(target.appKey, draggedAppKey)
-                    )
-                }
-                is HomeItem.FolderSlot -> {
-                    if (draggedAppKey in target.appKeys) return@updateLayout current
-                    target.copy(appKeys = target.appKeys + draggedAppKey)
-                }
-            }
-            page[targetIndex] = replacement
-            page.removeAt(draggedIndex)
-            val newPages = current.pages.toMutableList()
-            newPages[pageIndex] = page
-            current.copy(pages = newPages)
-        }
     }
 
     fun renameFolder(pageIndex: Int, folderId: String, newName: String) {
@@ -738,9 +779,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val fIdx = page.indexOfFirst { it is HomeItem.FolderSlot && it.id == folderId }
             if (fIdx < 0) return@updateLayout current
             val folder = page.removeAt(fIdx) as HomeItem.FolderSlot
-            val unpacked = folder.appKeys.map { HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it) }
+            // The first app stays where the folder was
+            val unpacked = folder.appKeys.mapIndexed { i, key ->
+                HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = key, spot = folder.spot.takeIf { i == 0 })
+            }
             page.addAll(fIdx, unpacked)
-            layoutStore.reflowPages(current.copy(pages = pages))
+            reflow(current.copy(pages = pages))
         }
         closeFolder()
         dismissFolderContextMenu()
@@ -761,7 +805,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     closeFolder()
                 }
                 remaining.size == 1 -> {
-                    page[fIdx] = HomeItem.AppSlot(id = folder.id, appKey = remaining.first())
+                    page[fIdx] = HomeItem.AppSlot(id = folder.id, appKey = remaining.first(), spot = folder.spot)
                     closeFolder()
                 }
                 else -> {
@@ -769,7 +813,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             page.add(HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = appKey))
-            layoutStore.reflowPages(current.copy(pages = pages))
+            reflow(current.copy(pages = pages))
         }
         dismissContextMenu()
     }
@@ -783,7 +827,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         val rem = item.appKeys.filter { it != appKey }
                         when {
                             rem.isEmpty() -> null
-                            rem.size == 1 -> HomeItem.AppSlot(id = item.id, appKey = rem.first())
+                            rem.size == 1 -> HomeItem.AppSlot(id = item.id, appKey = rem.first(), spot = item.spot)
                             else -> item.copy(appKeys = rem)
                         }
                     }
@@ -845,7 +889,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val library = current.library.copy(
             hidden = if (hide) (current.library.hidden + appKey).distinct() else current.library.hidden - appKey
         )
-        val next = if (!hide) current.copy(library = library) else layoutStore.reflowPages(
+        val next = if (!hide) current.copy(library = library) else reflow(
             current.copy(
                 library = library,
                 pages = removeAppFromPages(current.pages, appKey),
@@ -895,10 +939,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 size = size,
                 pageIndex = pageIndex
             )
-            layoutStore.reflowPages(current.copy(widgets = current.widgets + widget))
+            addedWidgetId = widget.id
+            reflow(current.copy(widgets = current.widgets + widget))
         }
         setWidgetGalleryOpen(false)
+        showLastWidget()
     }
+
+    /** A new widget goes to the first page with room from the one in view, which may be another one. */
+    private fun showLastWidget() {
+        val fresh = addedWidgetId ?: return
+        addedWidgetId = null
+        _uiState.value.layout.widgets.firstOrNull { it.id == fresh }?.let { onShowPage?.invoke(it.pageIndex) }
+    }
+
+    private var addedWidgetId: String? = null
 
     fun addAndroidWidget(appWidgetId: Int, size: WidgetSize, pageIndex: Int) {
         updateLayout { current ->
@@ -909,17 +964,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 pageIndex = pageIndex,
                 appWidgetId = appWidgetId
             )
-            layoutStore.reflowPages(current.copy(widgets = current.widgets + widget))
+            addedWidgetId = widget.id
+            reflow(current.copy(widgets = current.widgets + widget))
         }
         setWidgetGalleryOpen(false)
+        showLastWidget()
     }
 
-    fun removeWidget(widgetId: String): Int? {
-        val removedAppWidgetId = _uiState.value.layout.widgets.firstOrNull { it.id == widgetId }?.appWidgetId
-        updateLayout { current ->
-            layoutStore.reflowPages(current.copy(widgets = current.widgets.filter { it.id != widgetId }))
-        }
-        return removedAppWidgetId
+    /** The Android widget itself is only let go of when editing ends, so removing it can be undone. */
+    fun removeWidget(widgetId: String) = updateLayout { current ->
+        reflow(current.copy(widgets = current.widgets.filter { it.id != widgetId }))
     }
 
     fun updateWidgetNote(widgetId: String, text: String) {
@@ -948,10 +1002,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         updateLayout { current ->
             val updated = current.copy(settings = transform(current.settings))
-            if (updated.settings.columns != current.settings.columns) {
-                layoutStore.reflowPages(updated)
-            } else {
-                updated
+            val grid = layoutStore.grid(updated.settings)
+            when {
+                updated.settings.columns != current.settings.columns -> reflow(grid.repour(updated))
+                grid.rows != layoutStore.grid(current.settings).rows -> reflow(updated)
+                else -> updated
             }
         }
     }
@@ -996,12 +1051,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun applyWholeLayout(layout: PersistedLayout) {
+        setJiggleMode(false)
         _uiState.update {
             it.copy(
                 layout = layout,
                 hasLayoutBackup = true,
                 isSettingsOpen = false,
-                isJiggleMode = false,
                 openFolder = null,
                 contextMenuTarget = null,
                 folderMenuTarget = null

@@ -100,37 +100,10 @@ class LayoutStore(private val context: Context) {
     }
 
     /**
-     * Computes how many widget visual rows a page uses (each MEDIUM_4X2 = 1 row; every 2 SMALL_2X2 = 1 row).
+     * The Home grid of this phone, measured from its real height, system bars and text size, so the last row
+     * never ends up behind the Dock on a short screen.
      */
-    fun countWidgetRows(widgets: List<HomeWidgetItem>, pageIndex: Int): Int {
-        val pageWidgets = widgets.filter { it.pageIndex == pageIndex }
-        var rows = 0
-        var i = 0
-        while (i < pageWidgets.size) {
-            val w = pageWidgets[i]
-            if (w.size == WidgetSize.MEDIUM_4X2) {
-                rows++
-                i++
-            } else {
-                val next = pageWidgets.getOrNull(i + 1)
-                if (next != null && next.size == WidgetSize.SMALL_2X2) {
-                    rows++
-                    i += 2
-                } else {
-                    rows++
-                    i++
-                }
-            }
-        }
-        return rows
-    }
-
-    /**
-     * How many icons fit above the Dock on this phone, measured from its real height, system bars and text
-     * size, so the last row never ends up behind the Dock on a short screen.
-     */
-    fun maxItemsForPage(layout: PersistedLayout, pageIndex: Int): Int {
-        val cols = layout.settings.columns.coerceIn(4, 5)
+    fun grid(settings: LauncherSettings): HomeGrid {
         val metrics = context.resources.displayMetrics
         val density = metrics.density.coerceAtLeast(0.5f)
         val real = DisplayMetrics()
@@ -141,53 +114,18 @@ class LayoutStore(private val context: Context) {
             val id = context.resources.getIdentifier(name, "dimen", "android")
             return if (id > 0) context.resources.getDimensionPixelSize(id) / density else fallback
         }
-        val bars = barDp("status_bar_height", 24f) + barDp("navigation_bar_height", 48f)
-        val available = screenDp - bars - DOCK_AREA_DP
-        val labelDp = if (layout.settings.showLabels && !layout.settings.largeIcons) {
+        val available = screenDp - barDp("status_bar_height", 24f) - barDp("navigation_bar_height", 48f) - DOCK_AREA_DP
+        val labelDp = if (settings.showLabels && !settings.largeIcons) {
             19f * context.resources.configuration.fontScale.coerceIn(0.85f, 1.6f)
         } else 6f
-        val rowDp = 60f + labelDp + 14f
-        val forIcons = available - countWidgetRows(layout.widgets, pageIndex) * WIDGET_ROW_DP
-        return cols * ((forIcons + 14f) / rowDp).toInt().coerceIn(1, 6)
+        return HomeGrid(settings.columns.coerceIn(4, 5), (available / (60f + labelDp + 9f)).toInt().coerceIn(3, 8))
     }
 
-    /**
-     * Gently spills overflowing items from any overcrowded page onto the next page (creating one if needed)
-     * so adding widgets, switching 4x6 <-> 5x6, or restoring apps NEVER clips icons behind the Dock.
-     */
-    fun reflowPages(layout: PersistedLayout): PersistedLayout {
-        val mutablePages = layout.pages.map { it.toMutableList() }.toMutableList()
-        if (mutablePages.isEmpty()) mutablePages.add(mutableListOf())
-
-        var idx = 0
-        while (idx < mutablePages.size) {
-            val cap = maxItemsForPage(layout, idx)
-            val page = mutablePages[idx]
-            if (page.size > cap) {
-                val overflow = page.subList(cap, page.size).toList()
-                page.subList(cap, page.size).clear()
-                if (idx + 1 >= mutablePages.size) {
-                    mutablePages.add(mutableListOf())
-                }
-                // Prepend overflow to next page so visual order stays natural
-                mutablePages[idx + 1].addAll(0, overflow)
-            }
-            idx++
-        }
-
-        // Remove empty trailing pages (keep page 0 always and keep pages that host widgets)
-        val widgetPages = layout.widgets.map { it.pageIndex }.toSet()
-        val keptIndices = mutablePages.indices.filter { pageIdx ->
-            pageIdx == 0 || mutablePages[pageIdx].isNotEmpty() || pageIdx in widgetPages
-        }
-        // Widgets move with their page when an empty page before them disappears
-        return layout.copy(
-            pages = keptIndices.map { mutablePages[it].toList() },
-            widgets = layout.widgets.map { w ->
-                val newIndex = keptIndices.indexOf(w.pageIndex)
-                if (newIndex < 0 || newIndex == w.pageIndex) w else w.copy(pageIndex = newIndex)
-            }
-        )
+    /** Every piece in a cell of its own, and no empty pages unless [keepEmpty] (while Home is being edited). */
+    fun reflowPages(layout: PersistedLayout, keepEmpty: Boolean = false): PersistedLayout {
+        val grid = grid(layout.settings)
+        val settled = grid.settle(layout)
+        return if (keepEmpty) settled else grid.withoutEmptyPages(settled)
     }
 
     /**
@@ -199,7 +137,8 @@ class LayoutStore(private val context: Context) {
         installedApps: List<AppInfo>,
         dockPackages: List<String?>,
         keepPackages: Set<String> = emptySet(),
-        newlyInstalled: Set<String> = emptySet()
+        newlyInstalled: Set<String> = emptySet(),
+        keepEmpty: Boolean = false
     ): PersistedLayout {
         if (installedApps.isEmpty()) return saved
         val listed = installedApps.mapTo(HashSet()) { it.key }
@@ -246,7 +185,7 @@ class LayoutStore(private val context: Context) {
                             validChildren.isEmpty() -> null
                             // Only collapse if apps were uninstalled; a folder the user made with one app stays
                             validChildren.size == 1 && item.appKeys.size > 1 ->
-                                HomeItem.AppSlot(id = item.id, appKey = validChildren.first())
+                                HomeItem.AppSlot(id = item.id, appKey = validChildren.first(), spot = item.spot)
                             else -> item.copy(appKeys = validChildren)
                         }
                     }
@@ -274,7 +213,7 @@ class LayoutStore(private val context: Context) {
             hiddenFromHomeKeys = cleanedHidden,
             recentLaunchedKeys = layout.recentLaunchedKeys.filter { it in validKeys }
         )
-        return reflowPages(base)
+        return reflowPages(base, keepEmpty)
     }
 
     private fun fillDock(
@@ -329,7 +268,7 @@ class LayoutStore(private val context: Context) {
         val ownFolders = current.pages.flatten().filterIsInstance<HomeItem.FolderSlot>().mapNotNull { folder ->
             val children = folder.appKeys.filter { it in byKey && it !in used }
             used.addAll(children)
-            if (children.isEmpty()) null else folder.copy(appKeys = children)
+            if (children.isEmpty()) null else folder.copy(appKeys = children, spot = null)
         }
 
         val essentials = listOf(
@@ -375,7 +314,7 @@ class LayoutStore(private val context: Context) {
             )
         } else {
             val order = (listOf(0) + current.widgets.map { it.pageIndex }.sorted()).distinct()
-            current.widgets.map { it.copy(pageIndex = order.indexOf(it.pageIndex)) }
+            current.widgets.map { it.copy(pageIndex = order.indexOf(it.pageIndex), spot = null) }
         }
         val pageCount = (widgets.maxOfOrNull { it.pageIndex } ?: 0) + 1
 
@@ -394,6 +333,5 @@ class LayoutStore(private val context: Context) {
     companion object {
         const val LAYOUT_VERSION = 1
         private const val DOCK_AREA_DP = 150f // Dock, search pill and margins, as laid out in HomePageGrid
-        private const val WIDGET_ROW_DP = 168f
     }
 }
