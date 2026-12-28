@@ -433,7 +433,7 @@ fun CustomizeLauncherOverlay(
                                         systemSpeed <= 0f -> "sin animación"
                                         systemSpeed == 1f -> "normal"
                                         else -> "${systemSpeed}x"
-                                    } + " · Cambiar",
+                                    } + " ›",
                                     accentColor = GlassPalette.AccentBlue,
                                     onClick = { openAnimationSpeedSettings(context) }
                                 )
