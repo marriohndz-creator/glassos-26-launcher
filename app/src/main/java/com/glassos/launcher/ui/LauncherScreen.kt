@@ -93,6 +93,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1122,6 +1123,14 @@ fun LauncherScreen(
                 onGrant = onGrantUsageAccess,
                 onUninstall = onUninstallApps
             )
+
+            // The keyboard is another window and would cover the menu of an app found by searching
+            LaunchedEffect(state.contextMenuTarget != null) {
+                val window = (activityContext as? Activity)?.window
+                if (state.contextMenuTarget != null && window != null) {
+                    WindowInsetsControllerCompat(window, view).hide(WindowInsetsCompat.Type.ime())
+                }
+            }
 
             // --- OVERLAY 4: HAPTIC TOUCH APP CONTEXT MENU ---
             HapticTouchMenuOverlay(

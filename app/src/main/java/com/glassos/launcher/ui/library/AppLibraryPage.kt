@@ -49,6 +49,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -362,14 +363,16 @@ fun AppLibraryPage(
                     onScroll = ::hideKeyboard, onLaunchApp = ::launchApp, onLongPressApp = onLongPressApp
                 )
             } else {
+                val squares = rememberLazyGridState()
                 LazyVerticalGrid(
+                    state = squares,
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(
                         bottom = 28.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     ),
                     horizontalArrangement = Arrangement.spacedBy(15.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().meltsAtTop { squares.canScrollBackward }
                 ) {
                     if (suggestedApps.size >= 2) item(key = "now", span = { GridItemSpan(maxLineSpan) }) {
                         RightNow(suggestedApps, look, onPage, ::launchApp, onLongPressApp)

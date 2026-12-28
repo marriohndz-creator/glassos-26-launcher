@@ -2,6 +2,7 @@ package com.glassos.launcher.ui.library
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -51,6 +52,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -181,7 +187,7 @@ internal fun OrganiseLibrary(
             ),
             horizontalArrangement = Arrangement.spacedBy(15.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().meltsAtTop { grid.canScrollBackward }
         ) {
             item(key = "how", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
@@ -279,14 +285,14 @@ private fun OrganisePod(
                 )
             }
             Box(
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-7).dp).size(40.dp).liquidPress(onClick = onEdit),
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 11.dp, y = (-11).dp).size(40.dp).liquidPress(onClick = onEdit),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     Modifier.size(28.dp).graphicsLayer {
                         shadowElevation = 4.dp.toPx()
                         shape = CircleShape
-                    }.border(14.dp, Color.White, CircleShape),
+                    }.background(Color.White, CircleShape),
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Rounded.Edit, "Editar ${group.title}", tint = DarkGlassInk, modifier = Modifier.size(16.dp)) }
             }
@@ -294,6 +300,20 @@ private fun OrganisePod(
         PodTitle(group.title, ink)
     }
 }
+
+/** What scrolls away under the search bar fades instead of being cut. */
+internal fun Modifier.meltsAtTop(scrolled: () -> Boolean): Modifier = this
+    .graphicsLayer {
+        compositingStrategy = if (scrolled()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
+    .drawWithContent {
+        drawContent()
+        val fade = 26.dp.toPx()
+        if (scrolled()) drawRect(
+            Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, endY = fade),
+            size = Size(size.width, fade), blendMode = BlendMode.DstIn
+        )
+    }
 
 @Composable
 internal fun PodTitle(text: String, ink: Color, modifier: Modifier = Modifier) {
