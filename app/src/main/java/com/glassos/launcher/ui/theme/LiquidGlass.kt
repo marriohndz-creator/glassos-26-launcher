@@ -1,5 +1,8 @@
 package com.glassos.launcher.ui.theme
 
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.RuntimeShader
@@ -727,6 +730,12 @@ fun Modifier.liquidPress(
                     scope.launch { sy.animateTo(pressedY * (1f + ey - ex * 0.35f), IosMotion.liquidFollow()) }
                     scope.launch { tx.animateTo(targetTx, IosMotion.liquidFollow()) }
                     scope.launch { ty.animateTo(targetTy, IosMotion.liquidFollow()) }
+
+                    // In a scrolling list the button travels with the finger, so distance alone never notices
+                    if (scrolledAway(change)) {
+                        cancelled = true
+                        break
+                    }
                 }
 
                 // Release with signature iOS 26 jelly wobble!
@@ -797,4 +806,10 @@ fun GlassOSTheme(content: @Composable () -> Unit) {
         colorScheme = GlassColorScheme,
         content = content
     )
+}
+
+/** True once a parent (a list, the pager) has taken this movement as its own. */
+internal suspend fun AwaitPointerEventScope.scrolledAway(change: PointerInputChange): Boolean {
+    awaitPointerEvent(PointerEventPass.Final)
+    return change.isConsumed
 }

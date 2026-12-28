@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.theme.liquidGlass
+import com.glassos.launcher.ui.theme.scrolledAway
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -144,10 +145,25 @@ fun LiquidGlassSegmented(
                     lastHapticIndex = startIdx
                     scope.launch { lensPos.animateTo(initialTarget, IosMotion.liquidFollow()) }
 
+                    var claimed = false
+                    var yielded = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
+                        if (!claimed) {
+                            // A sideways drag is ours; an up-down one belongs to the list we are in
+                            val mx = abs(change.position.x - down.position.x)
+                            val my = abs(change.position.y - down.position.y)
+                            claimed = mx > my && mx > viewConfiguration.touchSlop * 0.7f
+                            if (!claimed) {
+                                if (scrolledAway(change)) {
+                                    yielded = true
+                                    break
+                                }
+                                continue
+                            }
+                        }
                         change.consume()
 
                         val curX = change.position.x
@@ -171,7 +187,7 @@ fun LiquidGlassSegmented(
 
                     // Where the finger is, not where the lens is: on a quick tap the lens has barely started
                     // moving, so reading it re-selected the old option and the tap did nothing
-                    val finalIndex = fingerPos.roundToInt().coerceIn(0, options.lastIndex)
+                    val finalIndex = if (yielded) latestIndex else fingerPos.roundToInt().coerceIn(0, options.lastIndex)
                     isDragging = false
                     if (finalIndex != latestIndex) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -300,10 +316,25 @@ fun LiquidGlassSwitch(
                     val startProgress = progress.value
                     var moved = false
 
+                    var claimed = false
+                    var yielded = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
+                        if (!claimed) {
+                            // A sideways drag is ours; an up-down one belongs to the list we are in
+                            val mx = abs(change.position.x - down.position.x)
+                            val my = abs(change.position.y - down.position.y)
+                            claimed = mx > my && mx > viewConfiguration.touchSlop * 0.7f
+                            if (!claimed) {
+                                if (scrolledAway(change)) {
+                                    yielded = true
+                                    break
+                                }
+                                continue
+                            }
+                        }
                         change.consume()
 
                         val dx = change.position.x - startX
@@ -317,7 +348,11 @@ fun LiquidGlassSwitch(
                         scope.launch { progress.snapTo(banded) }
                     }
 
-                    val next = if (moved) progress.value >= 0.5f else !latestChecked
+                    val next = when {
+                        yielded -> latestChecked
+                        moved -> progress.value >= 0.5f
+                        else -> !latestChecked
+                    }
                     dragging = false
                     if (next != latestChecked) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -420,12 +455,26 @@ fun LiquidGlassSlider(
                     }
 
                     var lastX = down.position.x
-                    updateFromX(down.position.x)
 
+                    var claimed = false
+                    var yielded = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
+                        if (!claimed) {
+                            // A sideways drag is ours; an up-down one belongs to the list we are in
+                            val mx = abs(change.position.x - down.position.x)
+                            val my = abs(change.position.y - down.position.y)
+                            claimed = mx > my && mx > viewConfiguration.touchSlop * 0.7f
+                            if (!claimed) {
+                                if (scrolledAway(change)) {
+                                    yielded = true
+                                    break
+                                }
+                                continue
+                            }
+                        }
                         change.consume()
 
                         val dx = change.position.x - lastX
@@ -436,6 +485,7 @@ fun LiquidGlassSlider(
                         scope.launch { stretch.animateTo(s, IosMotion.liquidJelly()) }
                     }
 
+                    if (!claimed && !yielded) updateFromX(down.position.x)
                     scope.launch { lift.animateTo(0f, IosMotion.lensSettle()) }
                     scope.launch { stretch.animateTo(0f, IosMotion.liquidJelly()) }
                 }
