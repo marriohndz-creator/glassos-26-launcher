@@ -540,9 +540,11 @@ fun LauncherScreen(
                         scaleY = combinedScale
                         translationY = spotlightPullPx * 0.32f
                         val away = homeMotion.appDepth.value.coerceIn(0f, 1f)
-                        val radius = (maxOf(d * 18f, away * 10f).dp.toPx()).roundToInt()
+                        // No live blur behind an opening app: a full-screen blur is the costliest thing we could
+                        // draw at the very moment that must not drop a frame. Scale and fade carry the depth.
+                        val radius = (d * 18f).dp.toPx().roundToInt()
                         // Without live blur (before Android 12, low-memory phones) Home fades back instead
-                        alpha = if (canBlur) 1f else 1f - 0.72f * d
+                        alpha = (if (canBlur) 1f else 1f - 0.72f * d) * (1f - 0.40f * away)
                         renderEffect = if (canBlur && radius >= 2) {
                             BlurEffect(radius.toFloat(), radius.toFloat(), TileMode.Decal)
                         } else null

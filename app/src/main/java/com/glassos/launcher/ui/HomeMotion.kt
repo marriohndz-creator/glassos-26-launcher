@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui
 
+import androidx.compose.runtime.withFrameNanos
 import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -47,10 +48,19 @@ class HomeMotion(private val scope: CoroutineScope) {
 
     fun settle(origin: Offset?) {
         waveOrigin = origin
-        scope.launch { appDepth.animateTo(0f, IosMotion.soft()) }
         waveJob?.cancel()
-        waveJob = scope.launch { wave.animateTo(1f, tween(480, easing = LinearEasing)) }
+        scope.launch {
+            awaitFirstDraw()
+            appDepth.animateTo(0f, IosMotion.soft())
+        }
+        waveJob = scope.launch {
+            awaitFirstDraw()
+            wave.animateTo(1f, tween(480, easing = LinearEasing))
+        }
     }
+
+    /** The first frame after a return is slow; starting before it is on screen would skip the movement. */
+    private suspend fun awaitFirstDraw() = repeat(2) { withFrameNanos { } }
 
     /** Scale of one icon in the wave. Reads state only while drawing. */
     fun iconScale(icon: LayoutCoordinates?): Float {
