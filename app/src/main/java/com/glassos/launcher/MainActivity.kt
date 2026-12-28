@@ -187,7 +187,9 @@ class MainActivity : ComponentActivity() {
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             // Coming back from an app keeps the page it was opened from, so it can land in its icon.
             // Only pressing Home while already on Home goes to the first page.
-            if (wasStopped) homeReturnTargets.handle(intent) else homePressEvents.tryEmit(Unit)
+            // Older phones also send Home when their PIN screen closes; that is not the user leaving.
+            if (wasStopped) homeReturnTargets.handle(intent)
+            else if (!ownerCheck.isAsking) homePressEvents.tryEmit(Unit)
         }
     }
 

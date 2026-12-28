@@ -14,6 +14,9 @@ class OwnerCheck(private val activity: Activity, private val askPin: (Intent) ->
 
     private var onOwner: (() -> Unit)? = null
 
+    /** The phone's own PIN screen is up. */
+    val isAsking: Boolean get() = onOwner != null
+
     val hasLock: Boolean
         get() = activity.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
