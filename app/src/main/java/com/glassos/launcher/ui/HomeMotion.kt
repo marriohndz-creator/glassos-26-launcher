@@ -31,16 +31,19 @@ class HomeMotion(private val scope: CoroutineScope) {
     private val wave = Animatable(1f)
     private var waveOrigin: Offset? = null
     private var waveJob: Job? = null
+    private var depthJob: Job? = null
 
     val homeScale: Float get() = 1f - 0.11f * appDepth.value
 
     fun push() {
-        scope.launch { appDepth.animateTo(1f, IosMotion.standard()) }
+        depthJob?.cancel()
+        depthJob = scope.launch { appDepth.animateTo(1f, IosMotion.standard()) }
     }
 
     fun parkBehindApp() {
         waveJob?.cancel()
-        scope.launch {
+        depthJob?.cancel()
+        depthJob = scope.launch {
             appDepth.snapTo(1f)
             wave.snapTo(0f)
         }
@@ -49,7 +52,8 @@ class HomeMotion(private val scope: CoroutineScope) {
     fun settle(origin: Offset?) {
         waveOrigin = origin
         waveJob?.cancel()
-        scope.launch {
+        depthJob?.cancel()
+        depthJob = scope.launch {
             awaitFirstDraw()
             appDepth.animateTo(0f, IosMotion.soft())
         }
