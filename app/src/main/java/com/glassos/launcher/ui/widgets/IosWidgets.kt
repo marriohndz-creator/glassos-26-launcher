@@ -10,6 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.glassos.launcher.system.rememberLiveWeatherState
+import com.glassos.launcher.system.weatherDescription
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,6 +86,7 @@ import kotlin.math.sin
 private val SpanishLocale = Locale("es", "MX")
 private val TimeFmt = DateTimeFormatter.ofPattern("HH:mm", SpanishLocale)
 private val DayNameFmt = DateTimeFormatter.ofPattern("EEEE", SpanishLocale)
+private val LongDateFmt = DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", SpanishLocale)
 private val MonthYearFmt = DateTimeFormatter.ofPattern("MMMM yyyy", SpanishLocale)
 
 @Composable
@@ -93,11 +97,10 @@ fun IosWidgetCard(
     mediaState: LiveMediaState,
     mediaController: LiveMediaControllerHolder,
     glassIntensity: Float,
-    isJiggleMode: Boolean,
-    onRemove: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val form = remember(widget) { WidgetForm(widget) }
     val shape = RoundedCornerShape(26.dp)
 
     Box(modifier = modifier) {
@@ -111,8 +114,8 @@ fun IosWidgetCard(
             }
             BuiltInWidgetType.SMART_STACK -> {
                 Weather26WidgetCard(
-                    weather = weather,
-                    size = widget.size,
+                    weather = if (widget.place != null) rememberLiveWeatherState(widget.place) else weather,
+                    form = form,
                     shape = shape,
                     onClick = onClick
                 )
@@ -121,7 +124,7 @@ fun IosWidgetCard(
                 LiveMusicWidgetCard(
                     mediaState = mediaState,
                     controller = mediaController,
-                    size = widget.size,
+                    form = form,
                     shape = shape,
                     onClick = onClick
                 )
@@ -139,42 +142,20 @@ fun IosWidgetCard(
                     intensity = glassIntensity,
                     elevation = 8.dp
                 ) {
+                    if (form.solid > 0f || form.tint != null) Box(
+                        Modifier.fillMaxSize().background((form.tint ?: Color(0xFF1C2333)).copy(alpha = form.solid))
+                    )
                     when (widget.type) {
-                        BuiltInWidgetType.CLOCK -> ClockWidgetContent(snapshot, widget.size)
-                        BuiltInWidgetType.CALENDAR -> CalendarWidgetContent(snapshot, widget.size)
-                        BuiltInWidgetType.BATTERY -> BatteryWidgetContent(snapshot, widget.size)
-                        BuiltInWidgetType.NOTE -> NoteWidgetContent(widget.noteText)
+                        BuiltInWidgetType.CLOCK -> ClockWidgetContent(snapshot, form)
+                        BuiltInWidgetType.CALENDAR -> CalendarWidgetContent(snapshot, form)
+                        BuiltInWidgetType.BATTERY -> BatteryWidgetContent(snapshot, form)
+                        BuiltInWidgetType.NOTE -> NoteWidgetContent(widget.noteText, form)
                         else -> Unit
                     }
                 }
             }
         }
 
-        if (isJiggleMode) {
-            // While editing, touches move the widget instead of using it
-            if (widget.type == BuiltInWidgetType.ANDROID_WIDGET) Box(
-                Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {}
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = (-5).dp, y = (-5).dp)
-                    .size(24.dp)
-                    .shadow(4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xE8E2E6F0))
-                    .border(0.8.dp, Color.White, CircleShape)
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
-                    contentDescription = "Quitar widget",
-                    tint = Color(0xFF1C1C1E),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
     }
 }
 
@@ -262,17 +243,18 @@ private fun RealAndroidWidgetCard(
 @Composable
 private fun Weather26WidgetCard(
     weather: LiveWeatherState,
-    size: WidgetSize,
+    form: WidgetForm,
     shape: RoundedCornerShape,
     onClick: () -> Unit
 ) {
-    val skyColors = remember(weather.isDay, weather.weatherCode) {
-        when {
+    val skyColors = remember(weather.isDay, weather.weatherCode, form) {
+        val sky = when {
             !weather.isDay -> listOf(Color(0x8C141F3E), Color(0x8C263A6A), Color(0x8C3D558B))
             weather.weatherCode >= 61 -> listOf(Color(0x8C3B526E), Color(0x8C56718E), Color(0x8C6D87A3))
             weather.weatherCode in 2..3 -> listOf(Color(0x8C2872C6), Color(0x8C5497DC), Color(0x8C80B8EC))
             else -> listOf(Color(0x8C1B76E3), Color(0x8C409CF5), Color(0x8C74BEFF))
         }
+        (form.tint?.let { listOf(it, it) } ?: sky).map { it.copy(alpha = form.solid) }
     }
 
     LiquidGlassSurface(
@@ -291,9 +273,16 @@ private fun Weather26WidgetCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(skyColors))
-                .padding(16.dp)
+                .padding(if (form.slim) 0.dp else 16.dp)
         ) {
-        if (size == WidgetSize.SMALL_2X2) {
+        if (form.slim) {
+            SlimContent(
+                big = weather.tempText + if (form.wide) " · ${weather.conditionLabel}" else "",
+                small = if (form.wide) "${weather.city} · Máx ${weather.highText} Mín ${weather.lowText}" else weather.city
+            ) {
+                Icon(weatherIconFor(weather.weatherCode, weather.isDay), null, tint = weatherTintFor(weather.weatherCode, weather.isDay), modifier = Modifier.size(30.dp))
+            }
+        } else         if (!form.wide) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
@@ -309,7 +298,7 @@ private fun Weather26WidgetCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
-                    Icon(
+                    if (!weather.isElsewhere) Icon(
                         imageVector = Icons.Rounded.NearMe,
                         contentDescription = null,
                         tint = Color.White,
@@ -372,7 +361,7 @@ private fun Weather26WidgetCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
+                            if (!weather.isElsewhere) Icon(
                                 imageVector = Icons.Rounded.NearMe,
                                 contentDescription = null,
                                 tint = Color.White,
@@ -414,8 +403,17 @@ private fun Weather26WidgetCard(
                     }
                 }
 
-                // Clean iOS 26 4-hour forecast strip
-                Row(
+                if (form.tall) weather.hourly.forEach { slot ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(slot.hourLabel, color = Color.White.copy(alpha = 0.86f), fontSize = 14.sp, modifier = Modifier.width(64.dp))
+                        Icon(weatherIconFor(slot.weatherCode, weather.isDay), null, tint = weatherTintFor(slot.weatherCode, weather.isDay), modifier = Modifier.size(18.dp))
+                        Text(
+                            weatherDescription(slot.weatherCode), color = Color.White.copy(alpha = 0.86f), fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                        )
+                        Text("${slot.tempC}°", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
@@ -480,18 +478,19 @@ private fun weatherTintFor(code: Int, isDay: Boolean): Color = when {
 private fun LiveMusicWidgetCard(
     mediaState: LiveMediaState,
     controller: LiveMediaControllerHolder,
-    size: WidgetSize,
+    form: WidgetForm,
     shape: RoundedCornerShape,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.22f))
+            .then(if (form.solid > 0.8f) Modifier.shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.22f)) else Modifier)
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xE8FA2D48), Color(0xE8B41E5A), Color(0xE8411648))
+                    (form.tint?.let { listOf(it, it) } ?: listOf(Color(0xE8FA2D48), Color(0xE8B41E5A), Color(0xE8411648)))
+                        .map { it.copy(alpha = form.solid) }
                 )
             )
             .border(
@@ -510,8 +509,9 @@ private fun LiveMusicWidgetCard(
             )
     ) {
         // Real blurred album art backdrop when playing!
-        if (mediaState.albumArt != null) {
+        if (mediaState.albumArt != null && form.tint == null) {
             Image(
+                alpha = (form.solid * 1.1f).coerceAtMost(1f),
                 bitmap = mediaState.albumArt,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -522,24 +522,44 @@ private fun LiveMusicWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.34f))
+                    .background(Color.Black.copy(alpha = 0.34f * form.solid))
             )
         }
 
-        Column(
+        if (form.slim) SlimContent(
+            big = mediaState.title, small = mediaState.artist.ifBlank { "Música" },
+            trailing = {
+                MediaGlassButton(if (mediaState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, emphasized = true) { controller.togglePlayPause() }
+                if (form.wide) MediaGlassButton(Icons.Rounded.SkipNext) { controller.skipNext() }
+            }
+        ) {
+            if (form.wide) Box(
+                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.20f)), contentAlignment = Alignment.Center
+            ) {
+                if (mediaState.albumArt != null) Image(mediaState.albumArt, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(24.dp))
+            }
+        } else Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            if (form.tall) Box(
+                Modifier.fillMaxWidth().weight(1f).padding(bottom = 12.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (mediaState.albumArt != null) Image(mediaState.albumArt, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(56.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Crisp album cover tile
-                Box(
+                if (!form.tall) Box(
                     modifier = Modifier
-                        .size(if (size == WidgetSize.SMALL_2X2) 48.dp else 62.dp)
+                        .size(if (!form.wide) 48.dp else 62.dp)
                         .shadow(8.dp, RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.20f)),
@@ -562,7 +582,7 @@ private fun LiveMusicWidgetCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                if (!form.tall) Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -576,7 +596,7 @@ private fun LiveMusicWidgetCard(
                     Text(
                         text = mediaState.title,
                         color = Color.White,
-                        fontSize = if (size == WidgetSize.SMALL_2X2) 14.sp else 17.sp,
+                        fontSize = if (!form.wide) 14.sp else 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -593,10 +613,11 @@ private fun LiveMusicWidgetCard(
                 }
             }
 
+            if (form.tall) Spacer(modifier = Modifier.height(10.dp))
             // Liquid Glass transport controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (size == WidgetSize.SMALL_2X2) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp),
+                horizontalArrangement = if (!form.wide) Arrangement.SpaceBetween else Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MediaGlassButton(
@@ -650,10 +671,15 @@ private fun MediaGlassButton(
 }
 
 @Composable
-private fun ClockWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
+private fun ClockWidgetContent(snapshot: SystemSnapshot, form: WidgetForm) {
     val dt = snapshot.dateTime
     val timeText = remember(dt.hour, dt.minute) { dt.format(TimeFmt) }
+    if (form.slim) return SlimContent(
+        big = timeText, small = dt.format(if (form.wide) LongDateFmt else DayNameFmt).replaceFirstChar { it.uppercase() }
+    ) {}
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val dial = minOf(maxHeight - 28.dp, if (form.wide) maxWidth * 0.52f else maxWidth - 28.dp)
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -661,7 +687,7 @@ private fun ClockWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        Canvas(modifier = Modifier.size(114.dp)) {
+        Canvas(modifier = Modifier.size(dial)) {
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
             val radius = this.size.minDimension / 2f - 3f
 
@@ -718,7 +744,7 @@ private fun ClockWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
             drawCircle(color = Color.White, radius = 4.2f, center = center)
         }
 
-        if (size == WidgetSize.MEDIUM_4X2) {
+        if (form.wide) {
             Column(horizontalAlignment = Alignment.Start) {
                 Text(
                     text = "HORA LOCAL",
@@ -743,17 +769,22 @@ private fun ClockWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
             }
         }
     }
+    }
 }
 
 @Composable
-private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
+private fun CalendarWidgetContent(snapshot: SystemSnapshot, form: WidgetForm) {
     val dt = snapshot.dateTime
     val dayName = remember(dt.dayOfYear) { dt.format(DayNameFmt).uppercase() }
     val monthYear = remember(dt.monthValue, dt.year) {
         dt.format(MonthYearFmt).replaceFirstChar { it.uppercase() }
     }
 
-    if (size == WidgetSize.SMALL_2X2) {
+    if (form.slim) {
+        SlimContent(big = dayName.lowercase().replaceFirstChar { it.uppercase() }, small = monthYear) {
+            Text(dt.dayOfMonth.toString(), color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Light, maxLines = 1)
+        }
+    } else if (!form.wide) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -789,13 +820,16 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
         val firstDayOffset = remember(ym) { (ym.atDay(1).dayOfWeek.value - 1) }
         val daysInMonth = ym.lengthOfMonth()
 
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The month fills whatever height the widget has
+        val cell = ((maxHeight - 50.dp) / 6.2f).coerceIn(14.dp, 42.dp)
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
+            if (!form.tall) Column(
                 modifier = Modifier.weight(0.42f),
                 verticalArrangement = Arrangement.Center
             ) {
@@ -825,6 +859,7 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
                 modifier = Modifier.weight(0.58f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (form.tall) Text(monthYear, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
                 val headers = listOf("L", "M", "X", "J", "V", "S", "D")
                 Row(modifier = Modifier.fillMaxWidth()) {
                     headers.forEach { h ->
@@ -848,13 +883,13 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(17.dp),
+                                    .height(cell),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (dayNum in 1..daysInMonth) {
                                     Box(
                                         modifier = Modifier
-                                            .size(16.dp)
+                                            .size(cell - 1.dp)
                                             .clip(CircleShape)
                                             .background(if (isToday) Color(0xFFFF453A) else Color.Transparent),
                                         contentAlignment = Alignment.Center
@@ -862,7 +897,8 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
                                         Text(
                                             text = dayNum.toString(),
                                             color = Color.White.copy(alpha = if (isToday) 1f else 0.88f),
-                                            fontSize = 9.5.sp,
+                                            fontSize = if (form.tall) 14.sp else 9.5.sp,
+                                            lineHeight = if (form.tall) 16.sp else 11.sp,
                                             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
                                         )
                                     }
@@ -873,25 +909,34 @@ private fun CalendarWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
                 }
             }
         }
+        }
     }
 }
 
 @Composable
-private fun BatteryWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
+private fun BatteryWidgetContent(snapshot: SystemSnapshot, form: WidgetForm) {
+    if (form.slim) return SlimContent(
+        big = "${snapshot.batteryPercent}%", small = if (snapshot.isCharging) "Cargando" else "Batería"
+    ) {
+        Icon(
+            if (snapshot.isCharging) Icons.Rounded.Bolt else Icons.Rounded.Smartphone, null,
+            tint = if (snapshot.batteryPercent <= 15) GlassPalette.BadgeRed else GlassPalette.BatteryGreen, modifier = Modifier.size(28.dp)
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxSize()
             .padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (size == WidgetSize.MEDIUM_4X2) Arrangement.SpaceBetween else Arrangement.Center
+        horizontalArrangement = if (form.wide) Arrangement.SpaceBetween else Arrangement.Center
     ) {
         BatteryRing(
             percent = snapshot.batteryPercent,
             isCharging = snapshot.isCharging,
-            ringSize = 84.dp
+            ringSize = if (form.tall) 120.dp else 84.dp
         )
 
-        if (size == WidgetSize.MEDIUM_4X2) {
+        if (form.wide) {
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -903,7 +948,9 @@ private fun BatteryWidgetContent(snapshot: SystemSnapshot, size: WidgetSize) {
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "Google Pixel",
+                    text = Build.MODEL,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold
@@ -980,7 +1027,10 @@ private fun BatteryRing(
 }
 
 @Composable
-private fun NoteWidgetContent(noteText: String) {
+private fun NoteWidgetContent(noteText: String, form: WidgetForm) {
+    if (form.slim) return SlimContent(big = noteText.ifBlank { "Escribe una nota" }, small = "Nota") {
+        Icon(Icons.Rounded.EditNote, null, tint = Color(0xFFFFB020), modifier = Modifier.size(28.dp))
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -1008,11 +1058,49 @@ private fun NoteWidgetContent(noteText: String) {
             color = Color.White.copy(alpha = 0.94f),
             fontSize = 13.5.sp,
             lineHeight = 18.sp,
-            maxLines = 4,
+            maxLines = if (form.tall) 16 else 5,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(14.dp)
         )
+    }
+}
+
+/** How a widget looks at the size it has. */
+private class WidgetForm(widget: HomeWidgetItem) {
+    private val cols = widget.cols ?: if (widget.size == WidgetSize.SMALL_2X2) 2 else 4
+    private val rows = widget.rows ?: 2
+    val wide = cols >= 3
+    val slim = rows == 1
+    val tall = rows >= 3 && cols >= 3
+    val tint = widget.tint?.let { Color(it) }
+    /** Opacity of the colour over the glass. */
+    val solid = 1f - (widget.clear ?: ownClear(widget.type, widget.tint != null))
+}
+
+internal fun ownClear(type: BuiltInWidgetType, tinted: Boolean): Float = when {
+    type == BuiltInWidgetType.SMART_STACK -> 0.45f
+    type == BuiltInWidgetType.MEDIA -> 0.09f
+    tinted -> 0.45f
+    else -> 1f
+}
+
+/** One line of cells: a sign, two short lines and maybe a button. */
+@Composable
+private fun SlimContent(
+    big: String, small: String, trailing: @Composable () -> Unit = {}, leading: @Composable () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        leading()
+        Column(modifier = Modifier.weight(1f)) {
+            Text(big, color = Color.White, fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(small, color = Color.White.copy(alpha = 0.82f), fontSize = 12.5.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing()
     }
 }

@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glassos.launcher.data.AppCategory
 import com.glassos.launcher.data.AppInfo
-import com.glassos.launcher.data.BuiltInWidgetType
+import com.glassos.launcher.ui.widgets.needsPicture
 import com.glassos.launcher.data.Held
 import com.glassos.launcher.data.HomeGrid
 import com.glassos.launcher.data.HomeItem
@@ -145,7 +145,7 @@ class HomeDrag {
     /** An Android widget cannot be drawn twice, so a picture of it travels. */
     var picture by mutableStateOf<ImageBitmap?>(null)
         private set
-    val isCarryShown: Boolean get() = held?.cargo?.widget?.type != BuiltInWidgetType.ANDROID_WIDGET || picture != null
+    val isCarryShown: Boolean get() = held?.cargo?.widget?.needsPicture() != true || picture != null
 
     val finger = mutableStateOf(Offset.Zero)
     val landing = Animatable(0f)
@@ -210,6 +210,9 @@ class HomeDrag {
         val cells = cells(area)
         for (w in home.widgets) if (w.pageIndex == page) {
             val r = cells.widget(w)?.translate(area.topLeft) ?: continue
+            // The corner that changes the size is not for carrying
+            val corner = with(density) { 24.dp.toPx() }
+            if (editing && abs(p.x - r.right) < corner && abs(p.y - r.bottom) < corner) return null
             if (r.contains(p)) return Carried(Held(widget = w), r, p - r.topLeft, w.spot?.let { page to it }, editing)
         }
         for (item in home.pages.getOrElse(page) { emptyList() }) {
@@ -247,7 +250,7 @@ class HomeDrag {
     /** Takes the picture of a widget off the screen itself, exactly as it looks. */
     suspend fun photograph(view: View) {
         val piece = held ?: return
-        if (piece.cargo.widget?.type != BuiltInWidgetType.ANDROID_WIDGET) return
+        if (piece.cargo.widget?.needsPicture() != true) return
         if (piece.wasEditing) repeat(3) { withFrameNanos { } }
         val window = (view.context as? Activity)?.window ?: return
         val l = layer?.takeIf { it.isAttached } ?: return
@@ -263,6 +266,33 @@ class HomeDrag {
                 if (result == PixelCopy.SUCCESS && held === piece) picture = bitmap.asImageBitmap()
             }, Handler(Looper.getMainLooper()))
         }
+    }
+
+    fun startResize() {
+        if (held == null) shown = home
+    }
+
+    /** True when it has just taken another number of cells. */
+    fun resize(widgetId: String, size: Offset): Boolean {
+        val page = home.widgets.firstOrNull { it.id == widgetId } ?: return false
+        val cells = cells(boundsOf(grids[page.pageIndex]) ?: return false)
+        val spot = page.spot ?: return false
+        val next = grid.resize(
+            home, widgetId, (size.x / cells.width).roundToInt().coerceAtMost(grid.cols - spot.col),
+            (size.y / cells.height).roundToInt().coerceAtMost(grid.rows - spot.row)
+        )
+        if (next == shown) return false
+        shown = next
+        return true
+    }
+
+    fun endResize(commit: ((PersistedLayout) -> Unit)?) {
+        val final = shown ?: return
+        if (commit != null && final.widgets != home.widgets) {
+            commit(final)
+            home = final
+        }
+        shown = null
     }
 
     /** Runs once per frame while something is in the air. */
@@ -348,6 +378,21 @@ class HomeDrag {
                     return
                 }
             }
+            if (widget != null) {
+                val under = shown?.widgets?.firstOrNull { w ->
+                    w.pageIndex == page && w.id != widget.id && cells.widget(w)?.translate(area.topLeft)?.let {
+                        (it.center - center).getDistance() < minOf(it.width, it.height) * 0.22f
+                    } == true
+                }
+                if (under?.id != mergeInto) {
+                    mergeInto = under?.id
+                    if (under != null && haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                if (under != null) {
+                    waiting = null
+                    return
+                }
+            }
             val spot = if (widget != null) cells.cornerAt(corner - area.topLeft) else cells.cellAt(center - area.topLeft)
             target = page to spot
             pushes = widget != null || shown?.pages?.getOrNull(page)?.any { it.spot == spot && it.id !in piece.ids } == true
@@ -385,7 +430,9 @@ class HomeDrag {
             val target = now.pages.flatten().firstOrNull { it.id == into }
             val name = (target as? HomeItem.AppSlot)?.let { appsByKey[it.appKey]?.category }
                 ?.takeIf { it != AppCategory.OTHER }?.displayName ?: "Carpeta"
-            grid.merge(grid.without(now, piece.cargo), piece.cargo, into, UUID.randomUUID().toString(), name)
+            val others = grid.without(now, piece.cargo)
+            if (piece.cargo.widget != null) grid.pile(others, piece.cargo, into)
+            else grid.merge(others, piece.cargo, into, UUID.randomUUID().toString(), name)
         } else shown) ?: home
         landingAt = placeIn(final, piece, into)
         isLanding = true
@@ -423,6 +470,7 @@ class HomeDrag {
         val area = boundsOf(grids[page])
         val cells = area?.let(::cells)
         if (into != null) {
+            shown?.widgets?.firstOrNull { it.id == into }?.let { return cells?.widget(it)?.translate(area.topLeft) }
             val spot = shown?.pages?.getOrNull(page)?.firstOrNull { it.id == into }?.spot ?: return null
             return cells?.icon(spot)?.translate(area.topLeft)
         }
@@ -522,7 +570,7 @@ fun CarriedPiece(drag: HomeDrag, haptics: Boolean, scope: CoroutineScope, conten
         while (true) withFrameNanos { drag.follow(it / 1_000_000, view, scope, haptics) }
     }
     val isWidget = piece.cargo.widget != null
-    val isPicture = piece.cargo.widget?.type == BuiltInWidgetType.ANDROID_WIDGET
+    val isPicture = androidx.compose.runtime.remember(piece) { piece.cargo.widget?.needsPicture() == true }
     val rise = androidx.compose.runtime.remember(piece) { Animatable(0f) }
     LaunchedEffect(piece) { rise.animateTo(1f, IosMotion.quick()) }
     // Shrinks over the app or folder that would take it in

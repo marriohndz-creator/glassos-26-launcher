@@ -94,7 +94,34 @@ data class HomeWidgetItem(
     val noteText: String = "Toca para escribir una nota rápida…",
     val appWidgetId: Int? = null,
     /** Its top left cell. */
-    val spot: Spot? = null
+    val spot: Spot? = null,
+    /** Cells it takes, once the user has chosen; [size] otherwise. */
+    val cols: Int? = null,
+    val rows: Int? = null,
+    /** The other widgets of a pile. They all share this one's place and size. */
+    val stack: List<HomeWidgetItem> = emptyList(),
+    val tint: Long? = null,
+    /** 0 = solid colour, 1 = only glass. Null = the widget's own look. */
+    val clear: Float? = null,
+    /** Weather of a chosen city; null = where the phone is. */
+    val place: WeatherPlace? = null
+) {
+    /** Everything in the pile, the first one included. */
+    fun members(): List<HomeWidgetItem> = listOf(copy(stack = emptyList())) + stack
+}
+
+@Serializable
+@Immutable
+data class WeatherPlace(val name: String, val latitude: Double, val longitude: Double)
+
+/** The pile without [memberId], or null if nothing is left. The next one inherits the place. */
+fun HomeWidgetItem.withoutMember(memberId: String): HomeWidgetItem? {
+    val left = members().filter { it.id != memberId }
+    return left.firstOrNull()?.inPlaceOf(this, left.drop(1))
+}
+
+fun HomeWidgetItem.inPlaceOf(other: HomeWidgetItem, stack: List<HomeWidgetItem>) = copy(
+    size = other.size, cols = other.cols, rows = other.rows, spot = other.spot, pageIndex = other.pageIndex, stack = stack
 )
 
 @Serializable
