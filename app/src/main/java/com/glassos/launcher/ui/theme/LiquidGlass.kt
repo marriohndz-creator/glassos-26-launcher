@@ -294,6 +294,7 @@ uniform float uThick;
 uniform float uZoom;
 uniform float uFrostMix;
 uniform float uDark;
+uniform float uEdge;
 uniform float4 uVeil;
 
 // element px -> root px -> normalized wallpaper coordinate (same crop, scale and parallax as the Image)
@@ -327,7 +328,7 @@ half4 main(float2 fragCoord) {
         clear = uClear.eval(uv * uClearDim).rgb;
     }
     half3 frost = uFrost.eval(uv * uFrostDim).rgb;
-    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.75 * x * (1.0 - uDark))));
+    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.75 * x * (1.0 - uDark * (1.0 - uEdge)))));
 
     // Beer-Lambert: the thicker the glass, the slightly deeper and cooler its colour
     col *= half3(exp(float3(-0.045, -0.020, -0.012) * (depth / max(uThick, 0.001))));
@@ -336,7 +337,7 @@ half4 main(float2 fragCoord) {
     float3 weights = float3(0.299, 0.587, 0.114);
     float bright = smoothstep(0.45, 0.85, dot(float3(frost), weights)) * (1.0 - uDark);
     col *= half(1.0 - 0.13 * bright);
-    col = mix(col, half3(uVeil.rgb), half(uVeil.a * (1.0 - 0.60 * bright)));
+    col = mix(col, half3(uVeil.rgb), half(uVeil.a * (1.0 - 0.60 * bright) * (1.0 - 0.80 * uEdge * smoothstep(0.10, 1.0, x))));
 
     float3 lamp = lampOn(e, fragCoord);
     if (x > 0.0) {
@@ -347,7 +348,7 @@ half4 main(float2 fragCoord) {
 
         // Fresnel: at a glancing angle the rim is a mirror
         float fresnel = (0.04 + 0.96 * pow(1.0 - n.z, 4.0)) * smoothstep(0.0, 0.4, x);
-        col = mix(col, half3(beside * 1.25 + 0.06), half(clamp(fresnel, 0.0, 0.8) * (1.0 - 0.5 * uDark)));
+        col = mix(col, half3(beside * 1.25 + 0.06), half(clamp(fresnel, 0.0, 0.8) * (1.0 - 0.5 * uDark * (1.0 - uEdge))));
         col *= half(1.0 - 0.20 * x * x * lamp.y);
 
         float line = 1.0 - smoothstep(0.30 * uDensity, 1.25 * uDensity, max(e.z, 0.0));
@@ -371,6 +372,7 @@ half4 main(float2 fragCoord) {
  * aligned; the material is only a veil and the same lamp on the rim.
  */
 private const val GLASS_VEIL_AGSL = GLASS_COMMON_AGSL + """
+uniform float uEdge;
 uniform float4 uVeil;
 
 half4 main(float2 fragCoord) {
@@ -384,8 +386,9 @@ half4 main(float2 fragCoord) {
         rim = line * (0.14 + 0.95 * lamp.x + 0.75 * lamp.y) + body * body * (0.30 * lamp.x + 0.18 * lamp.y);
         rim = clamp(rim * uRim, 0.0, 1.0);
     }
-    float a = uVeil.a + rim * (1.0 - uVeil.a);
-    return half4(half3(uVeil.rgb * uVeil.a * (1.0 - rim) + float3(rim)), half(a));
+    float body = uVeil.a * (1.0 - 0.30 * uEdge * smoothstep(0.10, 1.0, x));
+    float a = body + rim * (1.0 - body);
+    return half4(half3(uVeil.rgb * body * (1.0 - rim) + float3(rim)), half(a));
 }
 """
 
@@ -478,6 +481,10 @@ private fun GlassProgram.setGlassPlacement(place: GlassPlacement) {
  *
  * Position, parallax and light are read only in the draw phase, so paging redraws the glass without
  * recomposing or rebuilding shaders, and nothing is drawn while the screen is still.
+ *
+ * [body] lets one pane go from clear glass (0) to a light or dark panel (1) while it is on screen. Such a
+ * panel is milky only in the middle: its edge stays clear and bends the wallpaper like any other piece.
+ * [fill] is coloured glass set in another pane.
  */
 fun Modifier.liquidGlass(
     shape: Shape = RoundedCornerShape(28.dp),
@@ -487,7 +494,9 @@ fun Modifier.liquidGlass(
     lightBackdrop: Boolean = false,
     elevation: Dp = 0.dp,
     bezelScale: Float = 1f,
-    kind: LiquidGlassKind = LiquidGlassKind.SURFACE
+    kind: LiquidGlassKind = LiquidGlassKind.SURFACE,
+    body: (() -> Float)? = null,
+    fill: Color? = null
 ): Modifier = composed {
     val env = LocalWallpaperEnv.current
     val optical = LocalOpticalMotion.current
@@ -511,6 +520,10 @@ fun Modifier.liquidGlass(
 
     val onLight = isNested && LocalGlassInk.current != Color.White
     val veil = when {
+        fill != null -> fill
+        // The middle of a panel that keeps a clear edge: it is thinner, so more of the wallpaper's colour comes through
+        body != null && lightBackdrop -> Color.White.copy(alpha = if (samplesWallpaper) 0.62f + amount * 0.08f else 0.94f)
+        body != null && darkBackdrop -> Color(0xFF0B1730).copy(alpha = if (samplesWallpaper) 0.54f + amount * 0.12f else 0.86f)
         // Light menus and panels: dark text on a bright pane that still picks up the wallpaper colours
         lightBackdrop -> Color.White.copy(alpha = if (samplesWallpaper) 0.70f + amount * 0.08f else 0.94f)
         darkBackdrop -> Color(0xFF101A2E).copy(
@@ -524,7 +537,9 @@ fun Modifier.liquidGlass(
             alpha = if (samplesWallpaper) 0.02f + amount * 0.055f else 0.08f + amount * 0.14f
         )
     }
-    val solidBody = darkBackdrop || lightBackdrop
+    val clearVeil = if (samplesWallpaper) Color.White.copy(alpha = 0.02f + amount * 0.055f)
+    else Color(0xFF6E93D6).copy(alpha = 0.14f + amount * 0.12f)
+    val solidBody = body == null && (darkBackdrop || lightBackdrop)
 
     this
         .onGloballyPositioned { coords ->
@@ -534,7 +549,7 @@ fun Modifier.liquidGlass(
         }
         .then(
             // Neutral depth only. Translucent glass casts none: it would show through its own body.
-            if (elevation > 0.dp && (samplesWallpaper || lightBackdrop || onLight)) {
+            if (elevation > 0.dp && (samplesWallpaper || (body == null && (lightBackdrop || onLight)))) {
                 // Two shadows, as real objects have: a wide soft one and a tight one where it almost touches
                 Modifier
                     .shadow(
@@ -559,10 +574,10 @@ fun Modifier.liquidGlass(
             val minDim = minOf(glassSize.width, glassSize.height)
             val corner = resolveCorner(shape, glassSize, this)
             val bezel = (minDim * if (solidBody) 0.22f else 0.34f)
-                .coerceIn(5f * density, (if (solidBody) 14f else 24f) * density)
+                .coerceIn(5f * density, (if (solidBody) 14f else if (body != null) 19f else 24f) * density)
                 .times(bezelScale.coerceIn(0.8f, 1.3f))
                 .coerceIn(1f, (minDim * 0.5f).coerceAtLeast(1f))
-            val rim = if (onLight) 0.3f else if (solidBody) 0.6f else 1f
+            val rim = if (fill != null) 0.8f else if (onLight) 0.3f else if (solidBody) 0.6f else 1f
             val map = FloatArray(4)
 
             // Every uniform is set once here, so a mismatch falls back now and never during draw
@@ -571,6 +586,7 @@ fun Modifier.liquidGlass(
                     runCatching {
                         agsl.setGlassShape(glassSize, corner, bezel, density, rim)
                         agsl.setFloatUniform("uVeil", veil.red, veil.green, veil.blue, veil.alpha)
+                        agsl.setFloatUniform("uEdge", 0f)
                         if (pack != null) {
                             agsl.setInputShader("uClear", pack.clearShader)
                             agsl.setInputShader("uFrost", pack.frostShader)
@@ -607,6 +623,8 @@ fun Modifier.liquidGlass(
 
             onDrawBehind {
                 val place = placement.value
+                val filled = body?.invoke()?.coerceIn(0f, 1f) ?: 1f
+                val veilNow = if (body == null) veil else lerp(clearVeil, veil, filled)
                 if (pack != null && place != null) {
                     pack.mapFromRoot(
                         place.rootWidth,
@@ -625,6 +643,15 @@ fun Modifier.liquidGlass(
                     if (pack != null) agsl.setFloatUniform("uMap", map[0], map[1], map[2], map[3])
                     val lamp = optical.lampPosition(place.rootWidth, place.rootHeight, density)
                     agsl.setFloatUniform("uLamp", lamp.x, lamp.y)
+                    if (body != null) {
+                        agsl.setFloatUniform("uVeil", veilNow.red, veilNow.green, veilNow.blue, veilNow.alpha)
+                        agsl.setFloatUniform("uEdge", filled)
+                        if (pack != null) {
+                            val clearMix = 0.06f + amount * 0.14f
+                            agsl.setFloatUniform("uFrostMix", clearMix + (1f - clearMix) * filled)
+                            agsl.setFloatUniform("uDark", filled)
+                        }
+                    }
                     drawRect(brush = glassBrush)
                 } else {
                     if (pack != null && place != null && legacyShader != null && legacyBrush != null) {
@@ -640,7 +667,7 @@ fun Modifier.liquidGlass(
                         legacyShader.setLocalMatrix(legacyMatrix)
                         drawRect(brush = legacyBrush)
                     }
-                    drawRect(color = veil)
+                    drawRect(color = veilNow)
                     if (legacyRim != null && place != null) {
                         // The same lamp as the shader: the bright side of the rim faces it
                         val lamp = optical.lampPosition(place.rootWidth, place.rootHeight, density)
@@ -811,6 +838,8 @@ fun LiquidGlassSurface(
     elevation: Dp = 0.dp,
     bezelScale: Float = 1f,
     kind: LiquidGlassKind = LiquidGlassKind.SURFACE,
+    body: (() -> Float)? = null,
+    fill: Color? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
@@ -822,13 +851,15 @@ fun LiquidGlassSurface(
             lightBackdrop = lightBackdrop,
             elevation = elevation,
             bezelScale = bezelScale,
-            kind = kind
+            kind = kind,
+            body = body,
+            fill = fill
         )
     ) {
         val scope = this
         CompositionLocalProvider(
             LocalInsideGlass provides true,
-            LocalGlassInk provides if (lightBackdrop) DarkGlassInk else LocalGlassInk.current
+            LocalGlassInk provides if (fill != null) Color.White else if (lightBackdrop) DarkGlassInk else LocalGlassInk.current
         ) {
             scope.content()
         }
