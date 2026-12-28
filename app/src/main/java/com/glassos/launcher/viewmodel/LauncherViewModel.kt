@@ -1118,7 +1118,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val now = _uiState.value.layout
             // The one in use keeps what was changed in it so far
-            val kept = _uiState.value.scenes.map { if (it.id == now.sceneId) now.asScene(it.id, it.name) else it }
+            val kept = _uiState.value.scenes.map { if (it.id == now.sceneId) now.asScene(it.id, it.name).also { s -> keepPhoto(s) } else it }
             val scene = now.asScene(UUID.randomUUID().toString(), clean)
             keepPhoto(scene)
             storeScenes(kept + scene)
@@ -1134,11 +1134,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val scenes = _uiState.value.scenes
             val scene = scenes.firstOrNull { it.id == id } ?: return@launch
             val using = scenes.firstOrNull { it.id == now.sceneId }
-            if (using == null) layoutStore.saveBackup(now) else {
-                val fresh = now.asScene(using.id, using.name)
-                keepPhoto(fresh)
-                storeScenes(scenes.map { if (it.id == using.id) fresh else it })
-            }
+            // A Home that was never saved is kept too: nothing is lost by trying another one
+            val fresh = now.asScene(using?.id ?: UUID.randomUUID().toString(), using?.name ?: "Sin guardar")
+            keepPhoto(fresh)
+            storeScenes(if (using == null) scenes + fresh else scenes.map { if (it.id == using.id) fresh else it })
             val hasPhoto = scene.settings.useCustomWallpaper && withContext(Dispatchers.IO) {
                 runCatching {
                     CustomWallpaperStorage.sceneFile(getApplication(), id).copyTo(CustomWallpaperStorage.file(getApplication()), overwrite = true)
