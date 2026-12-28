@@ -517,6 +517,9 @@ fun LauncherScreen(
         LocalIconPackPackage provides settings.iconPackPackage,
         LocalSystemSnapshot provides snapshot,
         LocalIconBoundsRegistry provides iconBoundsRegistry,
+        LocalSpotlightApps provides remember(state.allApps) {
+            state.allApps.asReversed().associateBy { it.packageName }
+        },
         LocalLandingIconEvent provides landingEvent,
         LocalOutgoingIconKey provides outgoingKeyState,
         LocalHomeMotion provides homeMotion,
@@ -990,69 +993,63 @@ fun LauncherScreen(
             val rankedApps = remember(state.spotlightQuery, state.allApps, state.isSpotlightOpen) {
                 viewModel.search.rankApps(state.spotlightQuery, state.allApps, state.layout.usage)
             }
-            CompositionLocalProvider(
-                LocalSpotlightApps provides remember(state.allApps) {
-                    state.allApps.asReversed().associateBy { it.packageName }
-                }
-            ) {
-                SpotlightOverlay(
-                    isOpen = state.isSpotlightOpen,
-                    progress = spotlightProgress,
-                    pillRect = { pillRect.value },
-                    query = state.spotlightQuery,
-                    mathResult = remember(state.spotlightQuery) { state.spotlightMathResult },
-                    apps = rankedApps,
-                    // Chosen when it opens; they must not shuffle under the finger
-                    suggestions = remember(state.isSpotlightOpen, state.allApps) {
-                        viewModel.search.suggest(
-                            state.allApps, state.layout.recentLaunchedKeys, state.layout.usage,
-                            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                        )
-                    },
-                    hits = state.spotlightHits,
-                    web = state.spotlightWeb,
-                    webOn = settings.searchWeb,
-                    places = remember(state.spotlightQuery, state.allApps) { viewModel.search.places(state.spotlightQuery) },
-                    topShortcuts = remember(rankedApps.firstOrNull()?.first?.packageName, state.spotlightHits) {
-                        rankedApps.firstOrNull()?.first?.let { viewModel.search.shortcutsOf(it.packageName) }.orEmpty()
-                    },
-                    sourcesOff = remember(settings.searchContacts, settings.searchCalendar, settings.searchMusic, settings.searchWeb) {
-                        listOfNotNull(
-                            SearchSource.CONTACTS.takeUnless { settings.searchContacts },
-                            SearchSource.CALENDAR.takeUnless { settings.searchCalendar },
-                            SearchSource.MUSIC.takeUnless { settings.searchMusic },
-                            SearchSource.WEB.takeUnless { settings.searchWeb }
-                        )
-                    },
-                    recentSearches = state.layout.recentSearches,
-                    iconCache = viewModel.iconCache,
-                    iconStyle = settings.iconStyle,
-                    tintColor = tintColor,
-                    glassIntensity = settings.glassIntensity,
-                    badgesByPackage = state.badgesByPackage,
-                    enableBadges = settings.enableBadges,
-                    enableHaptics = settings.enableHaptics,
-                    onQueryChange = { viewModel.updateSpotlightQuery(it) },
-                    onRecordSearch = { viewModel.recordSpotlightSearch(it) },
-                    onClearRecents = { viewModel.clearRecentSearches() },
-                    onTurnOnSource = { onToggleSearchSource(it, true) },
-                    onRun = { action ->
-                        if (viewModel.runHit(activityContext, action)) {
-                            if (action != HitAction.ToggleTorch) scope.launch {
-                                delay(500)
-                                viewModel.closeSpotlight()
-                            }
-                        } else {
-                            Toast.makeText(activityContext, "Tu teléfono no tiene una app para esto", Toast.LENGTH_SHORT).show()
+            SpotlightOverlay(
+                isOpen = state.isSpotlightOpen,
+                progress = spotlightProgress,
+                pillRect = { pillRect.value },
+                query = state.spotlightQuery,
+                mathResult = remember(state.spotlightQuery) { state.spotlightMathResult },
+                apps = rankedApps,
+                // Chosen when it opens; they must not shuffle under the finger
+                suggestions = remember(state.isSpotlightOpen, state.allApps) {
+                    viewModel.search.suggest(
+                        state.allApps, state.layout.recentLaunchedKeys, state.layout.usage,
+                        java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                    )
+                },
+                hits = state.spotlightHits,
+                web = state.spotlightWeb,
+                webOn = settings.searchWeb,
+                places = remember(state.spotlightQuery, state.allApps) { viewModel.search.places(state.spotlightQuery) },
+                topShortcuts = remember(rankedApps.firstOrNull()?.first?.packageName, state.spotlightHits) {
+                    rankedApps.firstOrNull()?.first?.let { viewModel.search.shortcutsOf(it.packageName) }.orEmpty()
+                },
+                sourcesOff = remember(settings.searchContacts, settings.searchCalendar, settings.searchMusic, settings.searchWeb) {
+                    listOfNotNull(
+                        SearchSource.CONTACTS.takeUnless { settings.searchContacts },
+                        SearchSource.CALENDAR.takeUnless { settings.searchCalendar },
+                        SearchSource.MUSIC.takeUnless { settings.searchMusic },
+                        SearchSource.WEB.takeUnless { settings.searchWeb }
+                    )
+                },
+                recentSearches = state.layout.recentSearches,
+                iconCache = viewModel.iconCache,
+                iconStyle = settings.iconStyle,
+                tintColor = tintColor,
+                glassIntensity = settings.glassIntensity,
+                badgesByPackage = state.badgesByPackage,
+                enableBadges = settings.enableBadges,
+                enableHaptics = settings.enableHaptics,
+                onQueryChange = { viewModel.updateSpotlightQuery(it) },
+                onRecordSearch = { viewModel.recordSpotlightSearch(it) },
+                onClearRecents = { viewModel.clearRecentSearches() },
+                onTurnOnSource = { onToggleSearchSource(it, true) },
+                onRun = { action ->
+                    if (viewModel.runHit(activityContext, action)) {
+                        if (action != HitAction.ToggleTorch) scope.launch {
+                            delay(500)
+                            viewModel.closeSpotlight()
                         }
-                    },
-                    onDismiss = { viewModel.closeSpotlight() },
-                    onLaunchApp = launchFromIcon,
-                    onLongPressApp = { app, rect ->
-                        viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+                    } else {
+                        Toast.makeText(activityContext, "Tu teléfono no tiene una app para esto", Toast.LENGTH_SHORT).show()
                     }
-                )
-            }
+                },
+                onDismiss = { viewModel.closeSpotlight() },
+                onLaunchApp = launchFromIcon,
+                onLongPressApp = { app, rect ->
+                    viewModel.showContextMenu(app, null, null, isInDock = false, sourceBounds = rect)
+                }
+            )
 
             // --- OVERLAY 4: HAPTIC TOUCH APP CONTEXT MENU ---
             HapticTouchMenuOverlay(

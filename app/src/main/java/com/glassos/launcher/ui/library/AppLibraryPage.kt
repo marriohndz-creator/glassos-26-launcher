@@ -130,6 +130,7 @@ import com.glassos.launcher.ui.spotlight.GroupTitle
 import com.glassos.launcher.ui.spotlight.Hero
 import com.glassos.launcher.ui.spotlight.HeroCard
 import com.glassos.launcher.ui.spotlight.HitRow
+import com.glassos.launcher.ui.spotlight.KeyboardMakesRoom
 import com.glassos.launcher.ui.spotlight.floatingStyle
 import com.glassos.launcher.ui.theme.DarkGlassInk
 import com.glassos.launcher.ui.theme.GlassPalette
@@ -244,6 +245,8 @@ fun AppLibraryPage(
 
     BackHandler(enabled = listMode && onPage && !covered) { close() }
     LaunchedEffect(onPage) { if (!onPage && listMode) close() }
+
+    KeyboardMakesRoom(listMode)
 
     // What each app offers inside is read when the search opens, and dropped with it
     var ready by remember { mutableIntStateOf(0) }

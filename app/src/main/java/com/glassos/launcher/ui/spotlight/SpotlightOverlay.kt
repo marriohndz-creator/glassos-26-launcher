@@ -239,18 +239,7 @@ fun SpotlightOverlay(
     val ime = WindowInsets.ime
     val navigation = WindowInsets.navigationBars
 
-    // Before Android 11 the keyboard's height is only reported to windows that resize for it
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-        val window = remember(context) {
-            generateSequence(context) { (it as? ContextWrapper)?.baseContext }
-                .filterIsInstance<Activity>().firstOrNull()?.window
-        }
-        DisposableEffect(isOpen, window) {
-            @Suppress("DEPRECATION")
-            if (isOpen) window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            onDispose { window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) }
-        }
-    }
+    KeyboardMakesRoom(isOpen)
 
     LaunchedEffect(isOpen) {
         if (isOpen) runCatching {
@@ -829,6 +818,22 @@ fun SpotlightOverlay(
                 .drawBehind { drawCircle(well, alpha = sheet()) },
             contentAlignment = Alignment.Center
         ) { Icon(Icons.Rounded.Close, "Cerrar", tint = barInk, modifier = Modifier.size(22.dp)) }
+    }
+}
+
+/** Before Android 11 the keyboard's height is only reported to windows that resize for it. */
+@Composable
+internal fun KeyboardMakesRoom(active: Boolean) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
+    val context = LocalContext.current
+    val window = remember(context) {
+        generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window
+    }
+    DisposableEffect(active, window) {
+        @Suppress("DEPRECATION")
+        if (active) window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { if (active) window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING) }
     }
 }
 
