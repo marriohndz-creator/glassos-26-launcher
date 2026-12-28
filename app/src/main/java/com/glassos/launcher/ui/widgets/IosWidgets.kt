@@ -98,10 +98,9 @@ fun IosWidgetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val widgetHeight = 154.dp
     val shape = RoundedCornerShape(26.dp)
 
-    Box(modifier = modifier.height(widgetHeight)) {
+    Box(modifier = modifier) {
         when (widget.type) {
             BuiltInWidgetType.ANDROID_WIDGET -> {
                 RealAndroidWidgetCard(
@@ -152,6 +151,10 @@ fun IosWidgetCard(
         }
 
         if (isJiggleMode) {
+            // While editing, touches move the widget instead of using it
+            if (widget.type == BuiltInWidgetType.ANDROID_WIDGET) Box(
+                Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {}
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -188,7 +191,7 @@ private fun RealAndroidWidgetCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.16f))
+            // No shadow: many widgets are see-through and it showed as a grey frame
             .clip(shape)
     ) {
         if (hostManager != null && appWidgetId != null) {

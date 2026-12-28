@@ -2,59 +2,58 @@ package com.glassos.launcher.ui.home
 
 import android.graphics.Rect
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.glassos.launcher.data.AppInfo
+import com.glassos.launcher.data.HomeGrid
 import com.glassos.launcher.data.HomeItem
 import com.glassos.launcher.data.HomeWidgetItem
 import com.glassos.launcher.data.IconCache
 import com.glassos.launcher.data.LauncherSettings
-import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.LiveMediaControllerHolder
 import com.glassos.launcher.system.LiveMediaState
 import com.glassos.launcher.system.LiveWeatherState
 import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosFolderTile
+import com.glassos.launcher.ui.theme.IosMotion
 import com.glassos.launcher.ui.widgets.IosWidgetCard
 
+/** One Home page. Every piece sits in its own cell and glides when that changes. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomePageGrid(
     pageIndex: Int,
+    grid: HomeGrid,
+    drag: HomeDrag,
     items: List<HomeItem>,
     widgets: List<HomeWidgetItem>,
     appsByKey: Map<String, AppInfo>,
@@ -72,31 +71,20 @@ fun HomePageGrid(
     onLongPressFolder: (HomeItem.FolderSlot, Rect?) -> Unit,
     onLongPressEmpty: () -> Unit,
     onTapEmptyInJiggle: () -> Unit,
-    onSwapItems: (fromIdx: Int, toIdx: Int) -> Unit,
-    onMergeIntoFolder: (draggedIdx: Int, targetIdx: Int) -> Unit,
     onRemoveAppInJiggle: (AppInfo, Rect?) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onWidgetClick: (HomeWidgetItem) -> Unit,
-    onDraggingStateChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val density = LocalDensity.current
     val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
-    val columns = settings.columns.coerceIn(4, 5)
-    val iconSize = when {
-        settings.largeIcons -> 64.dp
-        columns == 5 -> 52.dp
-        else -> 60.dp
-    }
+    val iconSize = homeIconSize(settings)
     val showLabels = settings.showLabels && !settings.largeIcons
 
-    // Drag state for Jiggle Mode reordering & folder creation (uses exact root coordinates!)
-    var draggedIndex by remember(pageIndex, isJiggleMode) { mutableIntStateOf(-1) }
-    var dragOffset by remember(pageIndex, isJiggleMode) { mutableStateOf(Offset.Zero) }
-    var hoverTargetIndex by remember(pageIndex, isJiggleMode) { mutableIntStateOf(-1) }
-    val slotBounds = remember(pageIndex) { mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    DisposableEffect(pageIndex) { onDispose { drag.grids.remove(pageIndex) } }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .combinedClickable(
@@ -113,199 +101,105 @@ fun HomePageGrid(
                 }
             )
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 142.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 142.dp)
+            .onGloballyPositioned { drag.grids[pageIndex] = it }
     ) {
-        // 1. iOS 26 Liquid Glass & Real Android Widgets Section
-        if (widgets.isNotEmpty()) {
-            WidgetsSection(
-                widgets = widgets,
-                snapshot = snapshot,
-                weather = weather,
-                mediaState = mediaState,
-                mediaController = mediaController,
-                glassIntensity = settings.glassIntensity,
-                isJiggleMode = isJiggleMode,
-                onRemoveWidget = onRemoveWidget,
-                onWidgetClick = onWidgetClick
+        val cells = remember(constraints, grid, density, iconSize) {
+            CellSizes(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), grid, density, iconSize)
+        }
+
+        // Where it would land
+        val held = drag.held
+        if (held != null && drag.mergeInto == null && !drag.isLanding) {
+            val lead = held.cargo.widget
+            val target = if (lead != null) {
+                widgets.firstOrNull { it.id == lead.id }?.let { cells.widget(it) }
+            } else {
+                items.firstOrNull { it.id == held.cargo.items.first().id }?.spot?.let { cells.icon(it) }
+            }
+            if (target != null) Box(
+                Modifier
+                    .offset { IntOffset(target.left.toInt(), target.top.toInt()) }
+                    .size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() })
+                    .border(
+                        1.5.dp, Color.White.copy(alpha = 0.55f),
+                        RoundedCornerShape(if (lead != null) 26.dp else iconSize * 0.27f)
+                    )
             )
         }
 
-        // 2. App & Folder Grid (structured in rows with exact boundsInRoot hit testing)
-        val rows = items.chunked(columns)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(if (showLabels) 14.dp else 18.dp)
-        ) {
-            rows.forEachIndexed { rowIdx, rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+        for (widget in widgets) {
+            val rect = cells.widget(widget) ?: continue
+            key(widget.id) {
+                val isHeld = held?.cargo?.widget?.id == widget.id
+                Placed(rect.left, rect.top, with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() },
+                    hidden = isHeld && drag.isCarryShown) {
+                    IosWidgetCard(
+                        widget = widget,
+                        snapshot = snapshot,
+                        weather = weather,
+                        mediaState = mediaState,
+                        mediaController = mediaController,
+                        glassIntensity = settings.glassIntensity,
+                        isJiggleMode = isJiggleMode && !isHeld,
+                        onRemove = { onRemoveWidget(widget.id) },
+                        onClick = { onWidgetClick(widget) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        for (item in items) {
+            val spot = item.spot ?: continue
+            key(item.id) {
+                Placed(
+                    spot.col * cells.width, spot.row * cells.height,
+                    with(density) { cells.width.toDp() }, with(density) { cells.height.toDp() },
+                    hidden = held != null && item.id in held.ids,
+                    iconSize = iconSize, swollen = drag.mergeInto == item.id
                 ) {
-                    for (colIdx in 0 until columns) {
-                        val flatIndex = rowIdx * columns + colIdx
-                        val item = rowItems.getOrNull(colIdx)
-
-                        if (item != null) {
-                            val isDragged = draggedIndex == flatIndex
-                            val isHovered = hoverTargetIndex == flatIndex && draggedIndex != -1 && draggedIndex != flatIndex
-
-                            val dragModifier = if (isJiggleMode) {
-                                Modifier.pointerInput(item.id, items.size, isJiggleMode) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            draggedIndex = flatIndex
-                                            dragOffset = Offset.Zero
-                                            hoverTargetIndex = -1
-                                            onDraggingStateChange(true)
-                                            if (settings.enableHaptics) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                            }
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragOffset += dragAmount
-                                            val startRect = slotBounds[flatIndex]
-                                            if (startRect != null) {
-                                                val fingerCenter = startRect.center + dragOffset
-                                                val found = slotBounds.entries.firstOrNull { (idx, rect) ->
-                                                    idx != flatIndex && rect.contains(fingerCenter)
-                                                }?.key ?: -1
-                                                if (found != hoverTargetIndex) {
-                                                    hoverTargetIndex = found
-                                                    if (found != -1 && settings.enableHaptics) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            val target = hoverTargetIndex
-                                            if (target != -1 && target != flatIndex) {
-                                                val startRect = slotBounds[flatIndex]
-                                                val targetRect = slotBounds[target]
-                                                val center = if (startRect != null) startRect.center + dragOffset else null
-                                                val isCenterDrop = center != null && targetRect != null &&
-                                                    (center - targetRect.center).getDistance() < targetRect.width * 0.30f
-
-                                                if (isCenterDrop && item is HomeItem.AppSlot) {
-                                                    onMergeIntoFolder(flatIndex, target)
-                                                } else {
-                                                    onSwapItems(flatIndex, target)
-                                                }
-                                            }
-                                            draggedIndex = -1
-                                            dragOffset = Offset.Zero
-                                            hoverTargetIndex = -1
-                                            onDraggingStateChange(false)
-                                        },
-                                        onDragCancel = {
-                                            draggedIndex = -1
-                                            dragOffset = Offset.Zero
-                                            hoverTargetIndex = -1
-                                            onDraggingStateChange(false)
-                                        }
-                                    )
-                                }
-                            } else Modifier
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .zIndex(if (isDragged) 20f else 0f)
-                                    .onGloballyPositioned { coords ->
-                                        // Record true root bounds ONLY when resting so dragOffset never shifts its own anchor
-                                        if (!isDragged) {
-                                            slotBounds[flatIndex] = coords.boundsInRoot()
-                                        }
-                                    }
-                                    .graphicsLayer {
-                                        if (isDragged) {
-                                            translationX = dragOffset.x
-                                            translationY = dragOffset.y
-                                            scaleX = 1.10f
-                                            scaleY = 1.10f
-                                            alpha = 0.94f
-                                        } else if (isHovered) {
-                                            scaleX = 1.07f
-                                            scaleY = 1.07f
-                                        }
-                                    }
-                                    .then(
-                                        if (isHovered) {
-                                            Modifier
-                                                .background(
-                                                    Color.White.copy(alpha = 0.16f),
-                                                    RoundedCornerShape(20.dp)
-                                                )
-                                                .border(
-                                                    1.dp,
-                                                    Color.White.copy(alpha = 0.45f),
-                                                    RoundedCornerShape(20.dp)
-                                                )
-                                        } else Modifier
-                                    )
-                                    .then(dragModifier),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                when (item) {
-                                    is HomeItem.AppSlot -> {
-                                        val app = appsByKey[item.appKey]
-                                        if (app != null) {
-                                            val badge = if (settings.enableBadges) {
-                                                badgesByPackage[app.packageName] ?: 0
-                                            } else 0
-                                            IosAppIcon(
-                                                app = app,
-                                                iconCache = iconCache,
-                                                iconStyle = settings.iconStyle,
-                                                tintColor = tintColor,
-                                                glassIntensity = settings.glassIntensity,
-                                                iconSize = iconSize,
-                                                showLabel = showLabels,
-                                                badgeCount = badge,
-                                                isJiggleMode = isJiggleMode,
-                                                enableHaptics = settings.enableHaptics,
-                                                onClick = { rect ->
-                                                    if (!isJiggleMode) onLaunchApp(app, rect)
-                                                },
-                                                onLongClick = { rect -> onLongPressApp(app, rect) },
-                                                onRemoveInJiggle = if (isJiggleMode) {
-                                                    { rect -> onRemoveAppInJiggle(app, rect) }
-                                                } else null
-                                            )
-                                        }
-                                    }
-
-                                    is HomeItem.FolderSlot -> {
-                                        val totalBadge = if (settings.enableBadges) {
-                                            item.appKeys.sumOf { key ->
-                                                val pkg = appsByKey[key]?.packageName
-                                                if (pkg != null) badgesByPackage[pkg] ?: 0 else 0
-                                            }
-                                        } else 0
-                                        IosFolderTile(
-                                            folder = item,
-                                            appsByKey = appsByKey,
-                                            iconCache = iconCache,
-                                            iconStyle = settings.iconStyle,
-                                            tintColor = tintColor,
-                                            glassIntensity = settings.glassIntensity,
-                                            iconSize = iconSize,
-                                            showLabel = showLabels,
-                                            badgeCount = totalBadge,
-                                            isJiggleMode = isJiggleMode,
-                                            enableHaptics = settings.enableHaptics,
-                                            onClick = { rect -> onOpenFolder(item.id, rect) },
-                                            onLongClick = { rect -> onLongPressFolder(item, rect) }
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
+                    when (item) {
+                        is HomeItem.AppSlot -> {
+                            val app = appsByKey[item.appKey]
+                            if (app != null) IosAppIcon(
+                                app = app,
+                                iconCache = iconCache,
+                                iconStyle = settings.iconStyle,
+                                tintColor = tintColor,
+                                glassIntensity = settings.glassIntensity,
+                                iconSize = iconSize,
+                                showLabel = showLabels,
+                                badgeCount = if (settings.enableBadges) badgesByPackage[app.packageName] ?: 0 else 0,
+                                isJiggleMode = isJiggleMode,
+                                isChosen = app.key in drag.chosen,
+                                enableHaptics = settings.enableHaptics,
+                                onClick = { rect -> if (isJiggleMode) drag.choose(app.key) else onLaunchApp(app, rect) },
+                                // While editing, holding lifts it instead
+                                onLongClick = { rect -> if (!isJiggleMode) onLongPressApp(app, rect) },
+                                onRemoveInJiggle = if (isJiggleMode) {
+                                    { rect -> onRemoveAppInJiggle(app, rect) }
+                                } else null
+                            )
                         }
+
+                        is HomeItem.FolderSlot -> IosFolderTile(
+                            folder = item,
+                            appsByKey = appsByKey,
+                            iconCache = iconCache,
+                            iconStyle = settings.iconStyle,
+                            tintColor = tintColor,
+                            glassIntensity = settings.glassIntensity,
+                            iconSize = iconSize,
+                            showLabel = showLabels,
+                            badgeCount = if (settings.enableBadges) {
+                                item.appKeys.sumOf { k -> appsByKey[k]?.let { badgesByPackage[it.packageName] } ?: 0 }
+                            } else 0,
+                            isJiggleMode = isJiggleMode,
+                            enableHaptics = settings.enableHaptics,
+                            onClick = { rect -> onOpenFolder(item.id, rect) },
+                            onLongClick = { rect -> if (!isJiggleMode) onLongPressFolder(item, rect) }
+                        )
                     }
                 }
             }
@@ -313,94 +207,36 @@ fun HomePageGrid(
     }
 }
 
+/** A piece in its cell. Only the layout phase follows the movement. */
 @Composable
-private fun WidgetsSection(
-    widgets: List<HomeWidgetItem>,
-    snapshot: SystemSnapshot,
-    weather: LiveWeatherState,
-    mediaState: LiveMediaState,
-    mediaController: LiveMediaControllerHolder,
-    glassIntensity: Float,
-    isJiggleMode: Boolean,
-    onRemoveWidget: (String) -> Unit,
-    onWidgetClick: (HomeWidgetItem) -> Unit
+private fun Placed(
+    x: Float, y: Float, width: Dp, height: Dp,
+    hidden: Boolean, iconSize: Dp = 0.dp, swollen: Boolean = false,
+    content: @Composable BoxScope.() -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val at = animateIntOffsetAsState(IntOffset(x.toInt(), y.toInt()), IosMotion.standard(), label = "cell")
+    Box(
+        modifier = Modifier
+            .offset { at.value }
+            .size(width, height)
+            .graphicsLayer {
+                alpha = if (hidden) 0f else 1f
+                scaleX = if (swollen) 1.14f else 1f
+                scaleY = scaleX
+            },
+        contentAlignment = Alignment.TopCenter
     ) {
-        var i = 0
-        while (i < widgets.size) {
-            val current = widgets[i]
-            if (current.size == WidgetSize.MEDIUM_4X2) {
-                IosWidgetCard(
-                    widget = current,
-                    snapshot = snapshot,
-                    weather = weather,
-                    mediaState = mediaState,
-                    mediaController = mediaController,
-                    glassIntensity = glassIntensity,
-                    isJiggleMode = isJiggleMode,
-                    onRemove = { onRemoveWidget(current.id) },
-                    onClick = { onWidgetClick(current) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                i++
-            } else {
-                val next = widgets.getOrNull(i + 1)
-                if (next != null && next.size == WidgetSize.SMALL_2X2) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        IosWidgetCard(
-                            widget = current,
-                            snapshot = snapshot,
-                            weather = weather,
-                            mediaState = mediaState,
-                            mediaController = mediaController,
-                            glassIntensity = glassIntensity,
-                            isJiggleMode = isJiggleMode,
-                            onRemove = { onRemoveWidget(current.id) },
-                            onClick = { onWidgetClick(current) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        IosWidgetCard(
-                            widget = next,
-                            snapshot = snapshot,
-                            weather = weather,
-                            mediaState = mediaState,
-                            mediaController = mediaController,
-                            glassIntensity = glassIntensity,
-                            isJiggleMode = isJiggleMode,
-                            onRemove = { onRemoveWidget(next.id) },
-                            onClick = { onWidgetClick(next) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    i += 2
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        IosWidgetCard(
-                            widget = current,
-                            snapshot = snapshot,
-                            weather = weather,
-                            mediaState = mediaState,
-                            mediaController = mediaController,
-                            glassIntensity = glassIntensity,
-                            isJiggleMode = isJiggleMode,
-                            onRemove = { onRemoveWidget(current.id) },
-                            onClick = { onWidgetClick(current) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    i++
-                }
-            }
-        }
+        if (swollen) Box(
+            Modifier.offset(y = (-7).dp).size(iconSize + 14.dp)
+                .background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(iconSize * 0.36f))
+                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(iconSize * 0.36f))
+        )
+        content()
     }
+}
+
+internal fun homeIconSize(settings: LauncherSettings): Dp = when {
+    settings.largeIcons -> 64.dp
+    settings.columns >= 5 -> 52.dp
+    else -> 60.dp
 }
