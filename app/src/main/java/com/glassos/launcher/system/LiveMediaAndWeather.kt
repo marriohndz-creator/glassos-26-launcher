@@ -1,5 +1,6 @@
 package com.glassos.launcher.system
 
+import com.glassos.launcher.data.WeatherPlace
 import androidx.lifecycle.repeatOnLifecycle
 import android.content.ComponentName
 import android.content.Context
@@ -198,7 +199,9 @@ data class LiveWeatherState(
     val weatherCode: Int = 2,
     val isDay: Boolean = true,
     val hourly: List<HourlyWeatherSlot> = emptyList(),
-    val isLoaded: Boolean = false
+    val isLoaded: Boolean = false,
+    /** A city the user chose, not where the phone is. */
+    val isElsewhere: Boolean = false
 ) {
     // Never show made-up numbers: dashes until there is a real reading
     val tempText: String get() = if (isLoaded) "$tempC°" else "--°"
@@ -214,6 +217,14 @@ private data class GeoIpDto(
 )
 
 @Serializable
+private data class PlacesDto(val results: List<PlaceDto> = emptyList())
+
+@Serializable
+private data class PlaceDto(
+    val name: String, val latitude: Double, val longitude: Double, val admin1: String = "", val country: String = ""
+)
+
+@Serializable
 private data class OpenMeteoDto(
     val current: OpenMeteoCurrentDto? = null,
     val daily: OpenMeteoDailyDto? = null,
@@ -222,6 +233,7 @@ private data class OpenMeteoDto(
 
 @Serializable
 private data class OpenMeteoCurrentDto(
+    val time: String = "",
     val temperature_2m: Double = 21.0,
     val weather_code: Int = 2,
     val is_day: Int = 1
@@ -242,40 +254,49 @@ private data class OpenMeteoHourlyDto(
 
 object WeatherCacheStore {
     private val json = Json { ignoreUnknownKeys = true }
-    @Volatile
-    private var cached: LiveWeatherState? = null
-    @Volatile
-    private var lastFetchMs: Long = 0L
+    /** By place; null is where the phone is. */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, LiveWeatherState>>()
 
-    suspend fun getOrRefresh(): LiveWeatherState {
+    suspend fun getOrRefresh(place: WeatherPlace? = null): LiveWeatherState {
         val now = System.currentTimeMillis()
-        val prev = cached
-        if (prev != null && now - lastFetchMs < 20 * 60 * 1000L) {
+        val key = place?.let { "${it.latitude},${it.longitude}" }.orEmpty()
+        val prev = cache[key]?.second
+        if (prev != null && now - (cache[key]?.first ?: 0L) < 20 * 60 * 1000L) {
             return prev
         }
         return withContext(Dispatchers.IO) {
-            val fresh = runCatching { fetchLive() }.getOrNull()
+            val fresh = runCatching { fetchLive(place) }.getOrNull()
             if (fresh != null) {
-                cached = fresh
-                lastFetchMs = System.currentTimeMillis()
+                cache[key] = System.currentTimeMillis() to fresh
                 fresh
             } else {
-                prev ?: LiveWeatherState()
+                prev ?: LiveWeatherState(city = place?.name?.substringBefore(',') ?: "Clima", isElsewhere = place != null)
             }
         }
     }
 
-    private fun fetchLive(): LiveWeatherState {
+    /** Cities with that name, the biggest first. */
+    suspend fun findPlaces(name: String): List<WeatherPlace> = withContext(Dispatchers.IO) {
+        val asked = java.net.URLEncoder.encode(name.trim(), "UTF-8")
+        json.decodeFromString<PlacesDto>(
+            httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$asked&count=5&language=es&format=json")
+        ).results.map {
+            WeatherPlace(listOf(it.name, it.admin1, it.country).filter(String::isNotBlank).distinct().joinToString(", "), it.latitude, it.longitude)
+        }
+    }
+
+    private fun fetchLive(place: WeatherPlace?): LiveWeatherState {
         // Lightweight IP geolocation (zero GPS battery drain!)
         // If the location fails, so does the update: another city's weather would be wrong, not approximate
-        val geo = json.decodeFromString<GeoIpDto>(httpGet("https://get.geojs.io/v1/ip/geo.json"))
+        val geo = if (place != null) GeoIpDto(place.name.substringBefore(','), place.latitude, place.longitude)
+        else json.decodeFromString<GeoIpDto>(httpGet("https://get.geojs.io/v1/ip/geo.json"))
 
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${geo.latitude}&longitude=${geo.longitude}" +
             "&current=temperature_2m,weather_code,is_day" +
             "&hourly=temperature_2m,weather_code" +
             "&daily=temperature_2m_max,temperature_2m_min" +
-            "&timezone=auto&forecast_days=1"
+            "&timezone=auto&forecast_days=2"
         val body = httpGet(url)
         val dto = json.decodeFromString<OpenMeteoDto>(body)
         val cur = dto.current ?: error("no current weather")
@@ -283,12 +304,13 @@ object WeatherCacheStore {
         val high = dto.daily?.temperature_2m_max?.firstOrNull()?.roundToInt() ?: (temp + 3)
         val low = dto.daily?.temperature_2m_min?.firstOrNull()?.roundToInt() ?: (temp - 5)
 
-        val currentHour = java.time.LocalTime.now().hour
+        // The hour there, which is not the phone's for a city far away
+        val currentHour = cur.time.substringAfter("T", "").take(2).toIntOrNull() ?: java.time.LocalTime.now().hour
         val hourlySlots = mutableListOf<HourlyWeatherSlot>()
         val times = dto.hourly?.time.orEmpty()
         val temps = dto.hourly?.temperature_2m.orEmpty()
         val codes = dto.hourly?.weather_code.orEmpty()
-        for (offset in 0..3) {
+        for (offset in 0..5) {
             val idx = (currentHour + offset).coerceIn(0, (temps.size - 1).coerceAtLeast(0))
             if (idx < temps.size && idx < codes.size) {
                 val label = if (offset == 0) "Ahora" else {
@@ -307,7 +329,8 @@ object WeatherCacheStore {
             weatherCode = cur.weather_code,
             isDay = cur.is_day == 1,
             hourly = hourlySlots,
-            isLoaded = true
+            isLoaded = true,
+            isElsewhere = place != null
         )
     }
 
@@ -341,18 +364,18 @@ object WeatherCacheStore {
 }
 
 @Composable
-fun rememberLiveWeatherState(): LiveWeatherState {
-    var state by remember { mutableStateOf(LiveWeatherState()) }
+fun rememberLiveWeatherState(place: WeatherPlace? = null): LiveWeatherState {
+    var state by remember(place) { mutableStateOf(LiveWeatherState(city = place?.name?.substringBefore(',') ?: "Clima", isElsewhere = place != null)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // On every return Home (network at most every 20 min). It used to load once and stay stale for days.
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, place) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            state = WeatherCacheStore.getOrRefresh()
+            state = WeatherCacheStore.getOrRefresh(place)
             // Right after boot or an update the network may not be up yet: a few retries, then stop
             var retry = 1
             while (!state.isLoaded && retry <= 5) {
                 delay(6_000L * retry++)
-                state = WeatherCacheStore.getOrRefresh()
+                state = WeatherCacheStore.getOrRefresh(place)
             }
         }
     }

@@ -16,6 +16,7 @@ import android.os.Build
 import android.app.Activity
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -30,7 +31,6 @@ import androidx.activity.viewModels
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.lifecycleScope
-import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.system.AndroidWidgetHostManager
 import com.glassos.launcher.system.CustomWallpaperStorage
 import com.glassos.launcher.system.LocalAppWidgetHostManager
@@ -82,38 +82,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Native Android AppWidget picker callback
-    private val pickWidgetLauncher = registerForActivityResult(
+    // The user has just allowed, or not, that this launcher adds widgets
+    private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
-            ?: pendingWidgetId
-        if (result.resultCode == Activity.RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-            val info = widgetHostManager.getWidgetInfo(id)
-            if (info?.configure != null) {
-                pendingWidgetId = id
-                val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
-                    component = info.configure
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                }
-                val launched = runCatching {
-                    configureWidgetLauncher.launch(cfgIntent)
-                    true
-                }.getOrDefault(false)
-                if (!launched) {
-                    pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-                    commitAndroidWidget(id, pendingWidgetPage)
-                }
-            } else {
+        val id = pendingWidgetId
+        if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            if (result.resultCode == Activity.RESULT_OK) configureAndroidWidget(id) else {
                 pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-                commitAndroidWidget(id, pendingWidgetPage)
-            }
-        } else {
-            if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 widgetHostManager.deleteAppWidgetId(id)
             }
-            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
         }
+    }
+
+    private fun configureAndroidWidget(id: Int) {
+        val info = widgetHostManager.getWidgetInfo(id)
+        val canWait = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info != null &&
+            info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
+        if (info?.configure != null && !canWait) {
+            val launched = runCatching {
+                configureWidgetLauncher.launch(
+                    Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(info.configure)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                )
+            }.isSuccess
+            if (launched) return
+        }
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        commitAndroidWidget(id, pendingWidgetPage)
     }
 
     private val homeReturnTargets = HomeReturnTargets()
@@ -149,7 +145,7 @@ class MainActivity : ComponentActivity() {
                         onRequestDefaultLauncher = ::requestDefaultHomeRole,
                         onPickCustomWallpaper = ::launchCustomWallpaperPicker,
                         onToggleSearchSource = ::toggleSearchSource,
-                        onRequestAddAndroidWidget = ::launchAndroidWidgetPicker,
+                        onRequestAddAndroidWidget = ::addAndroidWidget,
                         hasPhoneLock = { ownerCheck.hasLock },
                         onOpenHiddenApps = {
                             ownerCheck.ask("Apps ocultas") { viewModel.openLibraryPanel(LibraryPanel.HIDDEN) }
@@ -280,25 +276,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchAndroidWidgetPicker(targetPageIndex: Int) {
+    private fun addAndroidWidget(info: AppWidgetProviderInfo, targetPageIndex: Int) {
         viewModel.setWidgetGalleryOpen(false)
         pendingWidgetPage = targetPageIndex
-        val newId = widgetHostManager.allocateAppWidgetId()
-        pendingWidgetId = newId
-        runCatching {
-            pickWidgetLauncher.launch(widgetHostManager.buildPickIntent(newId))
-        }.onFailure {
-            widgetHostManager.deleteAppWidgetId(newId)
+        val id = widgetHostManager.allocateAppWidgetId()
+        pendingWidgetId = id
+        if (widgetHostManager.bind(id, info)) return configureAndroidWidget(id)
+        runCatching { bindWidgetLauncher.launch(widgetHostManager.buildBindIntent(id, info)) }.onFailure {
+            widgetHostManager.deleteAppWidgetId(id)
             pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
         }
     }
 
     private fun commitAndroidWidget(appWidgetId: Int, pageIndex: Int) {
-        val info = widgetHostManager.getWidgetInfo(appWidgetId)
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val minWidthDp = (info?.minWidth ?: 0) / density
-        val size = if (info != null && minWidthDp in 1f..165f) WidgetSize.SMALL_2X2 else WidgetSize.MEDIUM_4X2
-        viewModel.addAndroidWidget(appWidgetId, size, pageIndex)
+        val (cols, rows) = widgetHostManager.getWidgetInfo(appWidgetId)?.let(widgetHostManager::cellsOf) ?: (2 to 2)
+        viewModel.addAndroidWidget(appWidgetId, cols, rows, pageIndex)
     }
 
     private fun requestDefaultHomeRole() {

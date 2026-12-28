@@ -15,8 +15,30 @@ data class Held(val items: List<HomeItem> = emptyList(), val widget: HomeWidgetI
  */
 class HomeGrid(val cols: Int, val rows: Int) {
 
-    fun widthOf(widget: HomeWidgetItem): Int = if (widget.size == WidgetSize.SMALL_2X2) 2 else cols
-    fun heightOf(@Suppress("UNUSED_PARAMETER") widget: HomeWidgetItem): Int = 2
+    fun widthOf(widget: HomeWidgetItem): Int =
+        (widget.cols ?: if (widget.size == WidgetSize.SMALL_2X2) 2 else cols).coerceIn(1, cols)
+    fun heightOf(widget: HomeWidgetItem): Int = (widget.rows ?: 2).coerceIn(1, rows)
+
+    fun minWidthOf(widget: HomeWidgetItem) =
+        if (widget.members().all { it.type == BuiltInWidgetType.ANDROID_WIDGET }) 1 else 2
+
+    /** Another size in the same corner; what it reaches makes way. */
+    fun resize(layout: PersistedLayout, widgetId: String, w: Int, h: Int): PersistedLayout {
+        val widget = layout.widgets.firstOrNull { it.id == widgetId } ?: return layout
+        val spot = widget.spot ?: return layout
+        val sized = widget.copy(cols = w.coerceIn(minWidthOf(widget), cols), rows = h.coerceIn(1, minOf(rows, 6)))
+        val held = Held(widget = sized)
+        return put(without(layout, held), held, widget.pageIndex, spot)
+    }
+
+    /** Drops the held widget on another one: they share its place from then on. */
+    fun pile(rest: PersistedLayout, held: Held, targetId: String): PersistedLayout? {
+        val widget = held.widget ?: return null
+        if (rest.widgets.none { it.id == targetId }) return null
+        return rest.copy(widgets = rest.widgets.map {
+            if (it.id == targetId) it.copy(stack = it.stack + widget.members()) else it
+        })
+    }
 
     private fun index(s: Spot) = s.row * cols + s.col
     private fun spotAt(i: Int) = Spot(i % cols, i / cols)

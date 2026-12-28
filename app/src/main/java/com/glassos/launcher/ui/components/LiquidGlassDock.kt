@@ -146,7 +146,7 @@ fun LiquidGlassDockArea(
                     Box(modifier = Modifier.height(27.dp), contentAlignment = Alignment.Center) {
                         Text(
                             text = when (chosen.size) {
-                                0 -> "Toca varias apps para moverlas juntas"
+                                0 -> "Toca apps para elegirlas o un widget para cambiarlo"
                                 1 -> "1 elegida · toca más o arrástrala"
                                 else -> "${chosen.size} elegidas · arrastra una"
                             },

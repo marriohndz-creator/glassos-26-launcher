@@ -40,6 +40,8 @@ import com.glassos.launcher.data.PersistedLayout
 import com.glassos.launcher.data.SpotlightMathEvaluator
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.data.at
+import com.glassos.launcher.data.inPlaceOf
+import com.glassos.launcher.data.withoutMember
 import com.glassos.launcher.system.NotificationBadgeStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -108,6 +110,7 @@ data class LauncherUiState(
     val isWidgetGalleryOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
     val editingNoteWidgetId: String? = null,
+    val widgetOptionsId: String? = null,
     val folderPickerAppKey: String? = null,
     val categoryPickerAppKey: String? = null,
     val categoryEdit: CategoryEdit? = null,
@@ -265,12 +268,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun updateLayout(transform: (PersistedLayout) -> PersistedLayout) {
+    private fun PersistedLayout.widgetIds() = widgets.flatMap { it.members() }.mapNotNull { it.appWidgetId }
+
+    private var lastTag: String? = null
+
+    /** Changes in a row with the same [tag], like a slider moving, are undone together. */
+    private fun updateLayout(tag: String? = null, transform: (PersistedLayout) -> PersistedLayout) {
         val before = _uiState.value.layout
         val next = transform(before)
         if (_uiState.value.isJiggleMode && !before.sameHomeAs(next)) {
-            undoSteps.addLast(before)
-            if (undoSteps.size > 30) undoneWidgets += undoSteps.removeFirst().widgets.mapNotNull { it.appWidgetId }
+            if (tag == null || tag != lastTag) undoSteps.addLast(before)
+            lastTag = tag
+            if (undoSteps.size > 30) undoneWidgets += undoSteps.removeFirst().widgetIds()
         }
         _uiState.update { it.copy(layout = next, canUndo = undoSteps.isNotEmpty()) }
         schedulePersist()
@@ -285,7 +294,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun fitHome() {
         if (!_uiState.value.isLoaded) return
         val layout = _uiState.value.layout
-        if (reflow(layout) != layout) updateLayout(::reflow)
+        if (reflow(layout) != layout) updateLayout { reflow(it) }
     }
 
     private fun reflow(layout: PersistedLayout): PersistedLayout {
@@ -363,10 +372,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (enabled != _uiState.value.isJiggleMode) {
             if (!enabled) finishEditing()
             undoSteps.clear()
+            lastTag = null
         }
         _uiState.update {
             it.copy(
                 isJiggleMode = enabled,
+                widgetOptionsId = null,
                 canUndo = enabled && undoSteps.isNotEmpty(),
                 contextMenuTarget = null,
                 folderMenuTarget = null
@@ -383,16 +394,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             schedulePersist()
         }
         // Removed or undone while editing; until now they could have come back
-        val gone = undoSteps.flatMap { step -> step.widgets.mapNotNull { it.appWidgetId } }.toSet() + undoneWidgets -
-            done.widgets.mapNotNull { it.appWidgetId }.toSet()
+        val gone = undoSteps.flatMap { step -> step.widgetIds() }.toSet() + undoneWidgets -
+            done.widgetIds().toSet()
         undoneWidgets.clear()
         if (gone.isNotEmpty()) onForgetWidgets?.invoke(gone)
     }
 
     fun undoEdit() {
         val before = undoSteps.removeLastOrNull() ?: return
+        sizingFrom = null
+        lastTag = null
         val now = _uiState.value.layout
-        undoneWidgets += now.widgets.mapNotNull { it.appWidgetId }
+        undoneWidgets += now.widgetIds()
         // Settled again in case the number of columns changed in between
         val restored = reflow(
             now.copy(
@@ -619,6 +632,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun handleBackPress(): Boolean {
         val s = _uiState.value
         return when {
+            s.widgetOptionsId != null -> { openWidgetOptions(null); true }
             s.editingNoteWidgetId != null -> { setEditingNoteWidget(null); true }
             s.folderPickerAppKey != null -> { openFolderPickerForApp(null); true }
             s.categoryEdit != null -> { editCategory(null); true }
@@ -924,25 +938,66 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         unusedJob?.cancel()
         unusedJob = viewModelScope.launch {
             val state = _uiState.value
-            val widgets = state.layout.widgets.mapNotNull { it.appWidgetId }
+            val widgets = state.layout.widgetIds()
             _unused.value = unusedApps.read(state.allApps, widgets, setOfNotNull(state.layout.settings.iconPackPackage))
         }
     }
 
     // --- Widgets ---
 
-    fun addWidget(type: BuiltInWidgetType, size: WidgetSize, pageIndex: Int) {
-        updateLayout { current ->
-            val widget = HomeWidgetItem(
-                id = UUID.randomUUID().toString(),
-                type = type,
-                size = size,
-                pageIndex = pageIndex
-            )
-            addedWidgetId = widget.id
-            reflow(current.copy(widgets = current.widgets + widget))
-        }
+    fun addWidget(type: BuiltInWidgetType, cols: Int, rows: Int, pageIndex: Int) =
+        place(HomeWidgetItem(UUID.randomUUID().toString(), type, WidgetSize.SMALL_2X2, pageIndex, cols = cols, rows = rows))
+
+    fun addAndroidWidget(appWidgetId: Int, cols: Int, rows: Int, pageIndex: Int) = place(
+        HomeWidgetItem(
+            UUID.randomUUID().toString(), BuiltInWidgetType.ANDROID_WIDGET, WidgetSize.SMALL_2X2, pageIndex,
+            appWidgetId = appWidgetId, cols = cols, rows = rows
+        )
+    )
+
+    private fun place(widget: HomeWidgetItem) {
+        updateLayout { current -> reflow(current.copy(widgets = current.widgets + widget)) }
+        addedWidgetId = widget.id
         setWidgetGalleryOpen(false)
+        showLastWidget()
+    }
+
+    /** Home when the options were opened: each size is tried from there, so trying them all moves nothing for good. */
+    private var sizingFrom: PersistedLayout? = null
+
+    fun openWidgetOptions(widgetId: String?) {
+        sizingFrom = _uiState.value.layout.takeIf { widgetId != null }
+        _uiState.update { it.copy(widgetOptionsId = widgetId) }
+    }
+
+    /** [memberId] may be any widget of a pile. */
+    fun changeWidget(memberId: String, tag: String? = null, change: (HomeWidgetItem) -> HomeWidgetItem) {
+        fun PersistedLayout.changed() = copy(widgets = widgets.map { top ->
+            val own = if (top.id == memberId) change(top) else top
+            own.copy(stack = own.stack.map { if (it.id == memberId) change(it) else it })
+        })
+        sizingFrom = sizingFrom?.changed()
+        updateLayout(tag?.let { "$it:$memberId" }) { it.changed() }
+    }
+
+    fun resizeWidget(memberId: String, cols: Int, rows: Int) = updateLayout("size:$memberId") { current ->
+        val from = sizingFrom ?: current
+        val top = from.widgets.firstOrNull { w -> w.members().any { it.id == memberId } } ?: return@updateLayout current
+        val sized = layoutStore.grid(current.settings).resize(from, top.id, cols, rows)
+        current.copy(pages = sized.pages, widgets = sized.widgets)
+    }
+
+    /** Takes one widget out of its pile and gives it a place of its own. */
+    fun takeOutOfPile(memberId: String) {
+        val pile = _uiState.value.layout.widgets.firstOrNull { w -> w.stack.isNotEmpty() && w.members().any { it.id == memberId } } ?: return
+        val member = pile.members().first { it.id == memberId }
+        updateLayout { current ->
+            reflow(current.copy(widgets = current.widgets.mapNotNull {
+                if (it.id == pile.id) it.withoutMember(memberId) else it
+            } + member.inPlaceOf(pile, emptyList()).copy(spot = null)))
+        }
+        openWidgetOptions(null)
+        addedWidgetId = memberId
         showLastWidget()
     }
 
@@ -955,35 +1010,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var addedWidgetId: String? = null
 
-    fun addAndroidWidget(appWidgetId: Int, size: WidgetSize, pageIndex: Int) {
-        updateLayout { current ->
-            val widget = HomeWidgetItem(
-                id = UUID.randomUUID().toString(),
-                type = BuiltInWidgetType.ANDROID_WIDGET,
-                size = size,
-                pageIndex = pageIndex,
-                appWidgetId = appWidgetId
-            )
-            addedWidgetId = widget.id
-            reflow(current.copy(widgets = current.widgets + widget))
-        }
-        setWidgetGalleryOpen(false)
-        showLastWidget()
-    }
-
     /** The Android widget itself is only let go of when editing ends, so removing it can be undone. */
     fun removeWidget(widgetId: String) = updateLayout { current ->
-        reflow(current.copy(widgets = current.widgets.filter { it.id != widgetId }))
+        reflow(current.copy(widgets = current.widgets.mapNotNull { it.withoutMember(widgetId) }))
     }
 
     fun updateWidgetNote(widgetId: String, text: String) {
-        updateLayout { current ->
-            current.copy(
-                widgets = current.widgets.map { w ->
-                    if (w.id == widgetId) w.copy(noteText = text) else w
-                }
-            )
-        }
+        changeWidget(widgetId) { it.copy(noteText = text) }
         setEditingNoteWidget(null)
     }
 

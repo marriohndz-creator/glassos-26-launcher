@@ -1,5 +1,8 @@
 package com.glassos.launcher.ui
 
+import android.appwidget.AppWidgetProviderInfo
+import com.glassos.launcher.ui.sheets.WidgetOptionsOverlay
+import com.glassos.launcher.ui.widgets.visibleMember
 import android.widget.Toast
 import com.glassos.launcher.search.HitAction
 import com.glassos.launcher.ui.spotlight.LocalSpotlightApps
@@ -176,7 +179,7 @@ fun LauncherScreen(
     onRequestDefaultLauncher: () -> Unit,
     onPickCustomWallpaper: () -> Unit,
     onToggleSearchSource: (SearchSource, Boolean) -> Unit,
-    onRequestAddAndroidWidget: (Int) -> Unit,
+    onRequestAddAndroidWidget: (AppWidgetProviderInfo, Int) -> Unit,
     hasPhoneLock: () -> Boolean,
     onOpenHiddenApps: () -> Unit,
     onGrantUsageAccess: () -> Unit,
@@ -409,6 +412,7 @@ fun LauncherScreen(
         state.categoryPickerAppKey != null ||
         state.categoryEdit != null ||
         state.libraryPanel != null ||
+        state.widgetOptionsId != null ||
         state.editingNoteWidgetId != null
 
     // Notice state.isSettingsOpen is excluded so Cristal 26 provides a crystal-clear LIVE preview above the sheet!
@@ -938,8 +942,12 @@ fun LauncherScreen(
                                     viewModel.showContextMenu(app, page, null, isInDock = false, sourceBounds = rect)
                                 },
                                 onRemoveWidget = { viewModel.removeWidget(it) },
+                                onHomeChanged = { viewModel.commitHome(it) },
                                 onWidgetClick = { widget ->
-                                    if (state.isJiggleMode) return@HomePageGrid
+                                    if (state.isJiggleMode) {
+                                        viewModel.openWidgetOptions(widget.id)
+                                        return@HomePageGrid
+                                    }
                                     when (widget.type) {
                                         BuiltInWidgetType.NOTE -> viewModel.setEditingNoteWidget(widget.id)
                                         BuiltInWidgetType.SMART_STACK -> {
@@ -1061,14 +1069,12 @@ fun LauncherScreen(
                 CarriedPiece(drag, settings.enableHaptics, scope) { piece ->
                     val widget = piece.widget
                     if (widget != null) IosWidgetCard(
-                        widget = widget,
+                        widget = remember(widget) { widget.visibleMember() },
                         snapshot = snapshot,
                         weather = weather,
                         mediaState = mediaState,
                         mediaController = mediaController,
                         glassIntensity = settings.glassIntensity,
-                        isJiggleMode = false,
-                        onRemove = {},
                         onClick = {},
                         modifier = Modifier.fillMaxSize()
                     ) else when (val item = piece.items.first()) {
@@ -1351,10 +1357,34 @@ fun LauncherScreen(
             // --- OVERLAY 6: WIDGET GALLERY ---
             WidgetGalleryOverlay(
                 visible = state.isWidgetGalleryOpen,
-                currentPage = clampedHomePage,
+                gridCols = homeGrid.cols,
                 onDismiss = { viewModel.setWidgetGalleryOpen(false) },
-                onAddWidget = { type, size, pageIdx -> viewModel.addWidget(type, size, pageIdx) },
-                onAddAndroidWidget = onRequestAddAndroidWidget
+                onAdd = { type, w, h -> viewModel.addWidget(type, w, h, clampedHomePage) },
+                onAddAndroid = { onRequestAddAndroidWidget(it, clampedHomePage) }
+            ) { sample ->
+                IosWidgetCard(
+                    widget = sample, snapshot = snapshot, weather = weather, mediaState = mediaState,
+                    mediaController = mediaController, glassIntensity = settings.glassIntensity,
+                    onClick = {}, modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // --- OVERLAY 6b: ONE WIDGET'S OPTIONS (it changes live behind the sheet) ---
+            val optionsPile = state.layout.widgets.firstOrNull { w -> w.members().any { it.id == state.widgetOptionsId } }
+            WidgetOptionsOverlay(
+                widget = optionsPile?.members()?.firstOrNull { it.id == state.widgetOptionsId },
+                cols = optionsPile?.let(homeGrid::widthOf) ?: 0,
+                rows = optionsPile?.let(homeGrid::heightOf) ?: 0,
+                gridCols = homeGrid.cols,
+                isInPile = optionsPile?.stack?.isNotEmpty() == true,
+                onDismiss = { viewModel.openWidgetOptions(null) },
+                onChange = { tag, change -> state.widgetOptionsId?.let { viewModel.changeWidget(it, tag, change) } },
+                onResize = { w, h -> state.widgetOptionsId?.let { viewModel.resizeWidget(it, w, h) } },
+                onTakeOut = { state.widgetOptionsId?.let { viewModel.takeOutOfPile(it) } },
+                onRemove = {
+                    state.widgetOptionsId?.let { viewModel.removeWidget(it) }
+                    viewModel.openWidgetOptions(null)
+                }
             )
 
             // --- OVERLAY 7: FOLDER PICKER & NOTE EDITOR ---
@@ -1387,7 +1417,7 @@ fun LauncherScreen(
             )
 
             val editingWidget = remember(state.editingNoteWidgetId, state.layout.widgets) {
-                state.layout.widgets.firstOrNull { it.id == state.editingNoteWidgetId }
+                state.layout.widgets.flatMap { it.members() }.firstOrNull { it.id == state.editingNoteWidgetId }
             }
             NoteEditorOverlay(
                 widgetId = state.editingNoteWidgetId,

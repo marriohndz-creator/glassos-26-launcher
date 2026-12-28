@@ -4,6 +4,14 @@ import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import com.glassos.launcher.data.PersistedLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -45,7 +53,7 @@ import com.glassos.launcher.system.SystemSnapshot
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosFolderTile
 import com.glassos.launcher.ui.theme.IosMotion
-import com.glassos.launcher.ui.widgets.IosWidgetCard
+import com.glassos.launcher.ui.widgets.WidgetPile
 
 /** One Home page. Every piece sits in its own cell and glides when that changes. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -74,6 +82,7 @@ fun HomePageGrid(
     onRemoveAppInJiggle: (AppInfo, Rect?) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onWidgetClick: (HomeWidgetItem) -> Unit,
+    onHomeChanged: (PersistedLayout) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -134,18 +143,21 @@ fun HomePageGrid(
                 val isHeld = held?.cargo?.widget?.id == widget.id
                 Placed(rect.left, rect.top, with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() },
                     hidden = isHeld && drag.isCarryShown) {
-                    IosWidgetCard(
+                    WidgetPile(
                         widget = widget,
                         snapshot = snapshot,
                         weather = weather,
                         mediaState = mediaState,
                         mediaController = mediaController,
                         glassIntensity = settings.glassIntensity,
-                        isJiggleMode = isJiggleMode && !isHeld,
-                        onRemove = { onRemoveWidget(widget.id) },
-                        onClick = { onWidgetClick(widget) },
-                        modifier = Modifier.fillMaxSize()
+                        isEditing = isJiggleMode && !isHeld,
+                        onRemove = { onRemoveWidget(it.id) },
+                        onClick = onWidgetClick,
+                        modifier = Modifier.fillMaxSize().then(
+                            if (drag.mergeInto == widget.id) Modifier.border(3.dp, Color.White, RoundedCornerShape(26.dp)) else Modifier
+                        )
                     )
+                    if (isJiggleMode && !isHeld) ResizeHandle(widget, rect, drag, onHomeChanged)
                 }
             }
         }
@@ -232,6 +244,49 @@ private fun Placed(
                 .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(iconSize * 0.36f))
         )
         content()
+    }
+}
+
+/** The corner to pull. The widget takes whole cells, and what it reaches makes way as it grows. */
+@Composable
+private fun BoxScope.ResizeHandle(
+    widget: HomeWidgetItem, rect: androidx.compose.ui.geometry.Rect, drag: HomeDrag, onDone: (PersistedLayout) -> Unit
+) {
+    val view = LocalView.current
+    val now by rememberUpdatedState(rect)
+    val done by rememberUpdatedState(onDone)
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .offset(12.dp, 12.dp)
+            .size(44.dp)
+            .pointerInput(widget.id) {
+                var size = Offset.Zero
+                detectDragGestures(
+                    onDragStart = {
+                        size = Offset(now.width, now.height)
+                        drag.startResize()
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    },
+                    onDragEnd = { drag.endResize(done) },
+                    onDragCancel = { drag.endResize(null) }
+                ) { change, by ->
+                    change.consume()
+                    size += by
+                    if (drag.resize(widget.id, size)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(24.dp)) {
+            fun arc(color: Color, width: Float) = drawArc(
+                color, 0f, 90f, useCenter = false, topLeft = Offset(-size.width * 0.9f, -size.height * 0.9f),
+                size = androidx.compose.ui.geometry.Size(size.width * 1.6f, size.height * 1.6f),
+                style = Stroke(width, cap = StrokeCap.Round)
+            )
+            arc(Color.Black.copy(alpha = 0.22f), 7.dp.toPx())
+            arc(Color.White, 5.dp.toPx())
+        }
     }
 }
 
