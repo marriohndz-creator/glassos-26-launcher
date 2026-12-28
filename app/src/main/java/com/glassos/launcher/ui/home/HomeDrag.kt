@@ -8,6 +8,7 @@ import android.view.HapticFeedbackConstants
 import android.view.PixelCopy
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -166,6 +167,7 @@ class HomeDrag {
     private var rest = PersistedLayout()
     private var waiting: Any? = null
     private var waitingSince = 0L
+    private var waitingAt = Offset.Zero
     private var applied: Any? = null
     private var edgeSide = 0
     private var edgeSince = 0L
@@ -314,6 +316,7 @@ class HomeDrag {
         val page = pager.currentPage.coerceAtMost(rest.pages.lastIndex.coerceAtLeast(0))
 
         val target: Any
+        var pushes = true
         val result: () -> PersistedLayout?
         if (overDock) {
             val count = rest.dockAppKeys.size
@@ -347,17 +350,22 @@ class HomeDrag {
             }
             val spot = if (widget != null) cells.cornerAt(corner - area.topLeft) else cells.cellAt(center - area.topLeft)
             target = page to spot
+            pushes = widget != null || shown?.pages?.getOrNull(page)?.any { it.spot == spot && it.id !in piece.ids } == true
             result = { grid.put(rest, piece.cargo, page, spot) }
         }
         if (target == applied) {
             waiting = null
             return
         }
-        if (target != waiting) {
+        // Things only make way for a finger that has stopped; otherwise the app you are heading for, to make a
+        // folder, would run away from a slow hand
+        val still = with(density) { 7.dp.toPx() }
+        if (target != waiting || (pushes && (finger.value - waitingAt).getDistance() > still)) {
             waiting = target
             waitingSince = now
+            waitingAt = finger.value
         }
-        if (!force && now - waitingSince < 130) return
+        if (!force && now - waitingSince < (if (pushes) 240 else 130)) return
         applied = target
         waiting = null
         val next = result() ?: return
@@ -517,6 +525,8 @@ fun CarriedPiece(drag: HomeDrag, haptics: Boolean, scope: CoroutineScope, conten
     val isPicture = piece.cargo.widget?.type == BuiltInWidgetType.ANDROID_WIDGET
     val rise = androidx.compose.runtime.remember(piece) { Animatable(0f) }
     LaunchedEffect(piece) { rise.animateTo(1f, IosMotion.quick()) }
+    // Shrinks over the app or folder that would take it in
+    val tuck = animateFloatAsState(if (drag.mergeInto != null) 1f else 0f, IosMotion.quick(), label = "tuck")
     Box(
         modifier = Modifier
             .offset {
@@ -528,7 +538,7 @@ fun CarriedPiece(drag: HomeDrag, haptics: Boolean, scope: CoroutineScope, conten
             .size(with(density) { piece.rect.width.toDp() }, with(density) { piece.rect.height.toDp() })
             .graphicsLayer {
                 val t = if (drag.isLanding) drag.landing.value else 0f
-                val lifted = 1f + (if (isWidget) 0.04f else 0.14f) * rise.value
+                val lifted = (1f + (if (isWidget) 0.04f else 0.14f) * rise.value) * (1f - 0.42f * tuck.value)
                 val end = if (drag.mergeInto != null) 0.3f else 1f
                 scaleX = lifted + (end - lifted) * t
                 scaleY = scaleX

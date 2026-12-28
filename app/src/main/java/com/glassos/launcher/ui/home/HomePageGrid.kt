@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -156,7 +157,7 @@ fun HomePageGrid(
                     spot.col * cells.width, spot.row * cells.height,
                     with(density) { cells.width.toDp() }, with(density) { cells.height.toDp() },
                     hidden = held != null && item.id in held.ids,
-                    swollen = drag.mergeInto == item.id
+                    iconSize = iconSize, swollen = drag.mergeInto == item.id
                 ) {
                     when (item) {
                         is HomeItem.AppSlot -> {
@@ -210,7 +211,7 @@ fun HomePageGrid(
 @Composable
 private fun Placed(
     x: Float, y: Float, width: Dp, height: Dp,
-    hidden: Boolean, swollen: Boolean = false,
+    hidden: Boolean, iconSize: Dp = 0.dp, swollen: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val at = animateIntOffsetAsState(IntOffset(x.toInt(), y.toInt()), IosMotion.standard(), label = "cell")
@@ -223,9 +224,15 @@ private fun Placed(
                 scaleX = if (swollen) 1.14f else 1f
                 scaleY = scaleX
             },
-        contentAlignment = Alignment.TopCenter,
-        content = content
-    )
+        contentAlignment = Alignment.TopCenter
+    ) {
+        if (swollen) Box(
+            Modifier.offset(y = (-7).dp).size(iconSize + 14.dp)
+                .background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(iconSize * 0.36f))
+                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(iconSize * 0.36f))
+        )
+        content()
+    }
 }
 
 internal fun homeIconSize(settings: LauncherSettings): Dp = when {
