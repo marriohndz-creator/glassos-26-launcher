@@ -221,7 +221,8 @@ fun IosAppIcon(
     val isPressed by pressedState
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isOutgoingNative -> 0.90f
+            // Swells towards the finger as the app comes out of it
+            isOutgoingNative -> 1.42f
             isPressed -> 0.90f
             else -> 1f
         },
@@ -239,7 +240,7 @@ fun IosAppIcon(
     LaunchedEffect(landingTriggerForThisApp) {
         if (landingTriggerForThisApp > 0 && landingTriggerForThisApp != handledLanding) {
             handledLanding = landingTriggerForThisApp
-            catchScale.snapTo(1.06f)
+            catchScale.snapTo(1.12f)
             catchScale.animateTo(
                 targetValue = 1f,
                 animationSpec = IosMotion.tapBounce()

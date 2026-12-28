@@ -222,7 +222,10 @@ uniform float uCurve;
 uniform float uBezel;
 uniform float uDensity;
 uniform float uRim;
-uniform float2 uLight;
+uniform float2 uLamp;
+uniform float2 uOrigin;
+uniform float2 uAxisX;
+uniform float2 uAxisY;
 
 // xy = outward unit normal, z = distance to the edge (positive inside)
 float3 glassEdge(float2 fragCoord) {
@@ -250,34 +253,34 @@ float3 lensNormal(float3 e, float x, float thick) {
     return normalize(float3(e.xy * slope, 1.0));
 }
 
-// One light above the phone: it glances off the near edge and leaves, weaker, through the opposite one
-float lensLight(float3 e, float3 n, float x) {
-    float3 h1 = normalize(normalize(float3(uLight * 0.95, 0.62)) + float3(0.0, 0.0, 1.0));
-    float3 h2 = normalize(normalize(float3(uLight * -0.95, 0.62)) + float3(0.0, 0.0, 1.0));
-    float s1 = pow(max(dot(n, h1), 0.0), 90.0);
-    float s2 = pow(max(dot(n, h2), 0.0), 60.0);
-    float facing = abs(dot(e.xy, uLight));
-    float line = 1.0 - smoothstep(0.35 * uDensity, 1.05 * uDensity, max(e.z, 0.0));
-    return uRim * (smoothstep(0.02, 0.25, x) * (0.75 * s1 + 0.26 * s2)
-        + line * (0.11 + 0.42 * facing * facing * sqrt(facing)));
+// The lamp has a place on the screen, not on the piece: every pane, and every point of it, sees it from
+// another angle, so the shine travels along the rim as the glass moves. x = towards it, y = its exit on the
+// far side, z = distance in dp.
+float3 lampOn(float3 e, float2 fragCoord) {
+    float2 to = uLamp - (uOrigin + uAxisX * fragCoord.x + uAxisY * fragCoord.y);
+    float reach = length(to);
+    float2 dir = float2(dot(to, uAxisX), dot(to, uAxisY));
+    float f = dot(e.xy, dir / max(length(dir), 0.001));
+    float dist = reach / uDensity;
+    float near = 0.45 + 0.55 / (1.0 + dist * dist / 160000.0);
+    return float3(pow(max(f, 0.0), 2.6) * near, pow(max(-f, 0.0), 3.0) * 0.62, dist);
 }
 """
 
 /**
  * Glass over a wallpaper the launcher draws itself (built-in or gallery photo).
- * The flat centre is exactly 1:1 with the wallpaper. In the bezel light obeys the lens: Snell refraction
- * (n = 1.5, barely different per colour), Fresnel reflection of the surroundings and absorption by depth.
+ * A slab standing above the wallpaper: its slightly domed face magnifies, so what is behind slides through
+ * it at another speed, and its lens-shaped edge bends it (Snell, n = 1.5, barely different per colour).
+ * The rim has no light of its own: it mirrors the wallpaper around it and catches the lamp.
  */
 private const val GLASS_REFRACT_AGSL = GLASS_COMMON_AGSL + """
 uniform shader uClear;
 uniform shader uFrost;
 uniform float2 uClearDim;
 uniform float2 uFrostDim;
-uniform float2 uOrigin;
-uniform float2 uAxisX;
-uniform float2 uAxisY;
 uniform float4 uMap;
 uniform float uThick;
+uniform float uZoom;
 uniform float uFrostMix;
 uniform float uDark;
 uniform float4 uVeil;
@@ -296,42 +299,57 @@ float2 snell(float3 n, float index, float depth) {
 half4 main(float2 fragCoord) {
     float3 e = glassEdge(fragCoord);
     float x = clamp(1.0 - max(e.z, 0.0) / uBezel, 0.0, 1.0);
-    float2 uv = wallUv(fragCoord);
+    float2 seen = uSize * 0.5 + (fragCoord - uSize * 0.5) / uZoom;
+    float2 uv = wallUv(seen);
     half3 clear;
     float3 n = float3(0.0, 0.0, 1.0);
-    float depth = uThick;
+    float depth = uThick * 1.55;
 
     if (x > 0.0) {
         n = lensNormal(e, x, uThick);
-        depth = uThick * (0.35 + pow(max(1.0 - x * x * x * x, 0.0), 0.25)) / 1.35;
-        uv = wallUv(fragCoord + snell(n, 1.512, depth * 1.35));
-        clear.r = uClear.eval(wallUv(fragCoord + snell(n, 1.500, depth * 1.35)) * uClearDim).r;
+        depth = uThick * (0.35 + pow(max(1.0 - x * x * x * x, 0.0), 0.25)) * 1.15;
+        uv = wallUv(seen + snell(n, 1.512, depth));
+        clear.r = uClear.eval(wallUv(seen + snell(n, 1.495, depth)) * uClearDim).r;
         clear.g = uClear.eval(uv * uClearDim).g;
-        clear.b = uClear.eval(wallUv(fragCoord + snell(n, 1.528, depth * 1.35)) * uClearDim).b;
+        clear.b = uClear.eval(wallUv(seen + snell(n, 1.530, depth)) * uClearDim).b;
     } else {
         clear = uClear.eval(uv * uClearDim).rgb;
     }
     half3 frost = uFrost.eval(uv * uFrostDim).rgb;
-    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.6 * x)));
+    half3 col = mix(clear, frost, half(uFrostMix * (1.0 - 0.75 * x * (1.0 - uDark))));
 
     // Beer-Lambert: the thicker the glass, the slightly deeper and cooler its colour
-    col *= half3(exp(float3(-0.045, -0.020, -0.012) * (depth / uThick)));
+    col *= half3(exp(float3(-0.045, -0.020, -0.012) * (depth / max(uThick, 0.001))));
 
     // Keep white labels legible: over bright areas the glass dims a little instead of adding white
-    float lum = dot(float3(frost), float3(0.299, 0.587, 0.114));
-    float bright = smoothstep(0.45, 0.85, lum) * (1.0 - uDark);
-    col *= half(1.0 - 0.10 * bright);
+    float3 weights = float3(0.299, 0.587, 0.114);
+    float bright = smoothstep(0.45, 0.85, dot(float3(frost), weights)) * (1.0 - uDark);
+    col *= half(1.0 - 0.13 * bright);
     col = mix(col, half3(uVeil.rgb), half(uVeil.a * (1.0 - 0.60 * bright)));
 
+    float3 lamp = lampOn(e, fragCoord);
     if (x > 0.0) {
-        // Fresnel: seen at a glancing angle, the rim mirrors what lies just outside
-        float fresnel = (0.04 + 0.96 * pow(1.0 - n.z, 5.0)) * smoothstep(0.0, 0.35, x);
-        half3 around = uFrost.eval(wallUv(fragCoord + e.xy * (uBezel * 2.6)) * uFrostDim).rgb;
-        col = mix(col, around * 1.15 + half3(0.10), half(clamp(fresnel, 0.0, 0.75)));
-        // Volume: the side facing away from the light is in its own shade
-        col *= half(1.0 - 0.13 * x * x * max(-dot(e.xy, uLight), 0.0));
-        col += half3(half(lensLight(e, n, x)));
+        float3 beside = float3(uFrost.eval(wallUv(fragCoord + e.xy * uDensity * 34.0) * uFrostDim).rgb);
+        float3 across = float3(uFrost.eval(wallUv(fragCoord - e.xy * uDensity * 46.0) * uFrostDim).rgb);
+        float litBeside = dot(beside, weights);
+        float litAcross = dot(across, weights);
+
+        // Fresnel: at a glancing angle the rim is a mirror
+        float fresnel = (0.04 + 0.96 * pow(1.0 - n.z, 4.0)) * smoothstep(0.0, 0.4, x);
+        col = mix(col, half3(beside * 1.25 + 0.06), half(clamp(fresnel, 0.0, 0.8) * (1.0 - 0.5 * uDark)));
+        col *= half(1.0 - 0.20 * x * x * lamp.y);
+
+        float line = 1.0 - smoothstep(0.30 * uDensity, 1.25 * uDensity, max(e.z, 0.0));
+        float body = smoothstep(0.35, 1.0, x);
+        float g1 = lamp.x * (0.35 + 0.85 * litBeside);
+        float g2 = lamp.y * (0.25 + 0.75 * litAcross);
+        float shine = line * (0.06 + 0.20 * litBeside + 1.25 * g1 + g2) + body * body * (0.42 * g1 + 0.26 * g2);
+        // Light adds up on what is there; it never pastes white over it
+        half3 glow = half3(clamp(mix(beside, float3(1.0), 0.55) * shine * uRim, 0.0, 1.0));
+        col = half3(1.0) - (half3(1.0) - col) * (half3(1.0) - glow);
     }
+    // Broad sheen of the lamp on the face
+    col += half3(half(0.07 * (1.0 - uDark) * exp(-lamp.z * lamp.z / 40000.0)));
     return half4(clamp(col, half3(0.0), half3(1.0)), 1.0);
 }
 """
@@ -339,7 +357,7 @@ half4 main(float2 fragCoord) {
 /**
  * Translucent glass for whatever we cannot sample: the system wallpaper (Android 13+ no longer lets
  * apps read it) and glass nested in glass. What is behind shows through untouched, so it is always
- * aligned; the material is only a veil and the same rim.
+ * aligned; the material is only a veil and the same lamp on the rim.
  */
 private const val GLASS_VEIL_AGSL = GLASS_COMMON_AGSL + """
 uniform float4 uVeil;
@@ -347,7 +365,14 @@ uniform float4 uVeil;
 half4 main(float2 fragCoord) {
     float3 e = glassEdge(fragCoord);
     float x = clamp(1.0 - max(e.z, 0.0) / uBezel, 0.0, 1.0);
-    float rim = x > 0.0 ? clamp(lensLight(e, lensNormal(e, x, uBezel * 0.95), x), 0.0, 1.0) : 0.0;
+    float rim = 0.0;
+    if (x > 0.0) {
+        float3 lamp = lampOn(e, fragCoord);
+        float line = 1.0 - smoothstep(0.30 * uDensity, 1.25 * uDensity, max(e.z, 0.0));
+        float body = smoothstep(0.35, 1.0, x);
+        rim = line * (0.14 + 0.95 * lamp.x + 0.75 * lamp.y) + body * body * (0.30 * lamp.x + 0.18 * lamp.y);
+        rim = clamp(rim * uRim, 0.0, 1.0);
+    }
     float a = uVeil.a + rim * (1.0 - uVeil.a);
     return half4(half3(uVeil.rgb * uVeil.a * (1.0 - rim) + float3(rim)), half(a));
 }
@@ -424,15 +449,17 @@ private fun GlassProgram.setGlassShape(size: Size, corner: GlassCorner, bezel: F
     setFloatUniform("uBezel", bezel)
     setFloatUniform("uDensity", density)
     setFloatUniform("uRim", rim)
-    setFloatUniform("uLight", -0.7071f, -0.7071f)
+    setFloatUniform("uLamp", 0f, 0f)
+    setFloatUniform("uOrigin", 0f, 0f)
+    setFloatUniform("uAxisX", 1f, 0f)
+    setFloatUniform("uAxisY", 0f, 1f)
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun GlassProgram.setGlassPlacement(place: GlassPlacement, map: FloatArray) {
+private fun GlassProgram.setGlassPlacement(place: GlassPlacement) {
     setFloatUniform("uOrigin", place.origin.x, place.origin.y)
     setFloatUniform("uAxisX", place.axisX.x, place.axisX.y)
     setFloatUniform("uAxisY", place.axisY.x, place.axisY.y)
-    setFloatUniform("uMap", map[0], map[1], map[2], map[3])
 }
 
 /**
@@ -483,7 +510,7 @@ fun Modifier.liquidGlass(
         // Over the system wallpaper: a light blue-tinted film, never a grey one
         !samplesWallpaper && !isNested -> Color(0xFF6E93D6).copy(alpha = 0.14f + amount * 0.12f)
         else -> lerp(Color.White, tint, 0.20f).copy(
-            alpha = if (samplesWallpaper) 0.03f + amount * 0.08f else 0.08f + amount * 0.14f
+            alpha = if (samplesWallpaper) 0.02f + amount * 0.055f else 0.08f + amount * 0.14f
         )
     }
     val solidBody = darkBackdrop || lightBackdrop
@@ -520,7 +547,8 @@ fun Modifier.liquidGlass(
             val glassSize = Size(size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
             val minDim = minOf(glassSize.width, glassSize.height)
             val corner = resolveCorner(shape, glassSize, this)
-            val bezel = (minDim * 0.25f).coerceIn(5f * density, 17f * density)
+            val bezel = (minDim * if (solidBody) 0.22f else 0.34f)
+                .coerceIn(5f * density, (if (solidBody) 14f else 24f) * density)
                 .times(bezelScale.coerceIn(0.8f, 1.3f))
                 .coerceIn(1f, (minDim * 0.5f).coerceAtLeast(1f))
             val rim = if (onLight) 0.3f else if (solidBody) 0.6f else 1f
@@ -538,19 +566,19 @@ fun Modifier.liquidGlass(
                             agsl.setFloatUniform("uClearDim", pack.clearWidth, pack.clearHeight)
                             agsl.setFloatUniform("uFrostDim", pack.frostWidth, pack.frostHeight)
                             agsl.setFloatUniform("uThick", bezel * 0.95f)
+                            // Large panes magnify less, or their ends would show a very different place
+                            val reach = (183f * density / maxOf(glassSize.width, glassSize.height)).coerceAtMost(1f)
+                            agsl.setFloatUniform("uZoom", if (solidBody) 1f else 1f + 0.16f * reach)
                             agsl.setFloatUniform(
                                 "uFrostMix",
                                 when {
                                     solidBody -> 1f
-                                    isLens -> 0.20f + amount * 0.45f
-                                    else -> 0.15f + amount * 0.55f
+                                    isLens -> 0.06f + amount * 0.14f
+                                    else -> 0.04f + amount * 0.20f
                                 }
                             )
                             agsl.setFloatUniform("uDark", if (solidBody) 1f else 0f)
-                            agsl.setGlassPlacement(
-                                GlassPlacement(Offset.Zero, Offset(1f, 0f), Offset(0f, 1f), 1f, 1f),
-                                map
-                            )
+                            agsl.setFloatUniform("uMap", 1f, 1f, 0f, 0f)
                         }
                         agsl.brush
                     }.getOrNull()
@@ -563,14 +591,7 @@ fun Modifier.liquidGlass(
             val legacyBrush = legacyShader?.let { ShaderBrush(it) }
             val legacyMatrix = Matrix()
             val legacyRim = if (glassBrush == null) {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                val brush = Brush.linearGradient(
-                    0.0f to Color.White.copy(alpha = 0.60f * rim),
-                    0.35f to Color.White.copy(alpha = 0.16f * rim),
-                    0.65f to Color.White.copy(alpha = 0.14f * rim),
-                    1.0f to Color.White.copy(alpha = 0.42f * rim)
-                )
-                outline to brush
+                shape.createOutline(size, layoutDirection, this)
             } else null
 
             onDrawBehind {
@@ -588,11 +609,11 @@ fun Modifier.liquidGlass(
                 if (glassBrush != null &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && agsl != null
                 ) {
-                    if (pack != null) {
-                        if (place == null) return@onDrawBehind
-                        agsl.setGlassPlacement(place, map)
-                    }
-                    agsl.setFloatUniform("uLight", optical.lightDirX.floatValue, optical.lightDirY.floatValue)
+                    if (place == null) return@onDrawBehind
+                    agsl.setGlassPlacement(place)
+                    if (pack != null) agsl.setFloatUniform("uMap", map[0], map[1], map[2], map[3])
+                    val lamp = optical.lampPosition(place.rootWidth, place.rootHeight, density)
+                    agsl.setFloatUniform("uLamp", lamp.x, lamp.y)
                     drawRect(brush = glassBrush)
                 } else {
                     if (pack != null && place != null && legacyShader != null && legacyBrush != null) {
@@ -609,9 +630,22 @@ fun Modifier.liquidGlass(
                         drawRect(brush = legacyBrush)
                     }
                     drawRect(color = veil)
-                    if (legacyRim != null) {
+                    if (legacyRim != null && place != null) {
+                        // The same lamp as the shader: the bright side of the rim faces it
+                        val lamp = optical.lampPosition(place.rootWidth, place.rootHeight, density)
+                        val middle = Offset(size.width / 2f, size.height / 2f)
+                        val to = lamp - place.origin - middle
+                        val arm = to / to.getDistance().coerceAtLeast(1f) * (hypot(size.width, size.height) / 2f)
+                        val rimBrush = Brush.linearGradient(
+                            0.0f to Color.White.copy(alpha = 0.60f * rim),
+                            0.35f to Color.White.copy(alpha = 0.16f * rim),
+                            0.65f to Color.White.copy(alpha = 0.14f * rim),
+                            1.0f to Color.White.copy(alpha = 0.38f * rim),
+                            start = middle + arm,
+                            end = middle - arm
+                        )
                         // Centred on the clipped outline, so half of this width is visible
-                        drawOutline(legacyRim.first, legacyRim.second, style = Stroke(1.5f * density))
+                        drawOutline(legacyRim, rimBrush, style = Stroke(1.5f * density))
                     }
                 }
             }

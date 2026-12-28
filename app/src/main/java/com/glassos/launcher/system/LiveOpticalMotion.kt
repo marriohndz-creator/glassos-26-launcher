@@ -1,5 +1,6 @@
 package com.glassos.launcher.system
 
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import androidx.compose.runtime.withFrameNanos
@@ -20,24 +21,33 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.abs
-import kotlin.math.hypot
 
 /**
  * Zero-recomposition Draw-phase holder for live physical optics:
- * - [lightDirX], [lightDirY]: normalized specular light vector rotated gently by Pixel tilt.
+ * - [tiltX], [tiltY]: how far the phone is tilted, which moves the lamp.
  * - [wallpaperShiftProvider]: read-only lambda invoked inside onDrawBehind so pager parallax
  *   flows into AGSL at 120Hz with ZERO state mutations during draw and ZERO recompositions!
  */
 @Stable
 class LiveOpticalMotionState {
-    val lightDirX = mutableFloatStateOf(-0.7071f)
-    val lightDirY = mutableFloatStateOf(-0.7071f)
+    val tiltX = mutableFloatStateOf(0f)
+    val tiltY = mutableFloatStateOf(0f)
+
+    /** 0..1 across the home pages; the lamp crosses the screen with it. */
+    @Volatile
+    var pageProvider: () -> Float = { 0f }
+
+    /** Where the one lamp that lights every pane is, in root px. Read only while drawing. */
+    fun lampPosition(rootWidth: Float, rootHeight: Float, density: Float): Offset = Offset(
+        rootWidth * (-0.15f + 1.5f * pageProvider() + 0.90f * tiltX.floatValue),
+        -46f * density + rootHeight * 0.28f * tiltY.floatValue
+    )
 
     @Volatile
     var wallpaperShiftProvider: () -> Float = { 0f }
 
     @Volatile
-    var wallpaperScaleProvider: () -> Float = { 1.12f }
+    var wallpaperScaleProvider: () -> Float = { 1.20f }
 }
 
 val LocalOpticalMotion = compositionLocalOf { LiveOpticalMotionState() }
@@ -84,11 +94,8 @@ fun rememberLiveOpticalMotion(): LiveOpticalMotionState {
                         withFrameNanos { }
                         lightX += (targetX - lightX) * 0.10f
                         lightY += (targetY - lightY) * 0.10f
-                        val lx = -0.7071f + lightX * 1.10f
-                        val ly = -0.7071f + lightY * 0.85f
-                        val len = hypot(lx, ly).coerceAtLeast(0.001f)
-                        state.lightDirX.floatValue = lx / len
-                        state.lightDirY.floatValue = ly / len
+                        state.tiltX.floatValue = lightX
+                        state.tiltY.floatValue = lightY
                     }
                 }
             }

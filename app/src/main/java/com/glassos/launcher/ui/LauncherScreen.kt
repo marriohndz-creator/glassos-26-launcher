@@ -1,5 +1,6 @@
 package com.glassos.launcher.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
 import com.glassos.launcher.ui.theme.LocalFullEffects
 import com.glassos.launcher.system.SystemWallpaper
 import com.glassos.launcher.system.HomeReturnTargets
@@ -456,14 +457,17 @@ fun LauncherScreen(
     }
 
     val opticalMotion = rememberLiveOpticalMotion()
-    opticalMotion.wallpaperShiftProvider = {
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    opticalMotion.pageProvider = {
         val maxIdx = (totalPages - 1).coerceAtLeast(1).toFloat()
-        val frac = ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx)
-            .coerceIn(0f, 1f)
-        -(frac - 0.5f) * 2f * SystemWallpaper.FIRST_PAGE_SHIFT_PX
+        ((pagerState.currentPage + pagerState.currentPageOffsetFraction) / maxIdx).coerceIn(0f, 1f)
+    }
+    opticalMotion.wallpaperShiftProvider = {
+        (0.5f - opticalMotion.pageProvider()) * 2f * SystemWallpaper.PAGE_SHIFT * screenWidthPx
     }
     opticalMotion.wallpaperScaleProvider = {
-        1.12f + (SystemWallpaper.SCALE_BEHIND_APP - 1.12f) * homeMotion.appDepth.value
+        SystemWallpaper.SCALE_IN_FRONT +
+            (SystemWallpaper.SCALE_BEHIND_APP - SystemWallpaper.SCALE_IN_FRONT) * homeMotion.appDepth.value
     }
     val canBlur = LocalFullEffects.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 

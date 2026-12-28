@@ -31,7 +31,7 @@ class HomeMotion(private val scope: CoroutineScope) {
     private var waveOrigin: Offset? = null
     private var waveJob: Job? = null
 
-    val homeScale: Float get() = 1f - 0.07f * appDepth.value
+    val homeScale: Float get() = 1f - 0.11f * appDepth.value
 
     fun push() {
         scope.launch { appDepth.animateTo(1f, IosMotion.standard()) }
@@ -63,7 +63,7 @@ class HomeMotion(private val scope: CoroutineScope) {
         val distance = ((center - from).getDistance() / root.height.coerceAtLeast(1)).coerceIn(0f, 1f)
         val p = ((t - distance * 0.34f) / 0.66f).coerceIn(0f, 1f)
         val left = 1f - p
-        return 1f - 0.11f * left * left * left
+        return 1f - 0.16f * left * left * left
     }
 
     /** The Dock arrives last. */

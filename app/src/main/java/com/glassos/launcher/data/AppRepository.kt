@@ -105,13 +105,19 @@ class AppRepository(private val context: Context) {
         val optionsBundle = when {
             growFromIcon && sourceView != null && rootBounds != null &&
                 rootBounds.width() > 0 && rootBounds.height() > 0 -> {
-                // The system grows the real app window out of the icon
+                // The system grows the real app window out of the icon. The start has the proportions of the
+                // screen: starting from the icon's own square squeezed the app while it grew.
+                val screen = sourceView.rootView
+                val startWidth = rootBounds.width()
+                val startHeight = (startWidth * screen.height / screen.width.coerceAtLeast(1)).coerceAtLeast(1)
+                // The icon is the square at the top of these bounds; its name is below
+                val iconCentre = rootBounds.top + minOf(rootBounds.width(), rootBounds.height()) / 2
                 ActivityOptions.makeScaleUpAnimation(
                     sourceView,
                     rootBounds.left.coerceAtLeast(0),
-                    rootBounds.top.coerceAtLeast(0),
-                    rootBounds.width(),
-                    rootBounds.height()
+                    (iconCentre - startHeight / 2).coerceAtLeast(0),
+                    startWidth,
+                    startHeight
                 ).toBundle()
             }
             sourceView != null && rootBounds != null && rootBounds.width() > 0 && rootBounds.height() > 0 -> {
