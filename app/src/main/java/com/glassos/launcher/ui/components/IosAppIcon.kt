@@ -195,6 +195,7 @@ fun IosAppIcon(
     glassIntensity: Float,
     iconSize: Dp = 58.dp,
     showLabel: Boolean = true,
+    labelColor: Color? = null,
     badgeCount: Int = 0,
     isJiggleMode: Boolean = false,
     enableHaptics: Boolean = true,
@@ -370,18 +371,19 @@ fun IosAppIcon(
         }
 
         if (showLabel) {
-            val isLightBg = com.glassos.launcher.system.LocalWallpaperEnv.current.isLightWallpaper
+            // [labelColor] is for icons on a panel, where the wallpaper has no say
+            val isLightBg = labelColor == null && com.glassos.launcher.system.LocalWallpaperEnv.current.isLightWallpaper
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = app.label,
-                color = if (isLightBg) Color(0xFF14171F) else Color.White,
+                color = labelColor ?: if (isLightBg) Color(0xFF14171F) else Color.White,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 style = TextStyle(
-                    shadow = Shadow(
+                    shadow = if (labelColor != null) null else Shadow(
                         color = if (isLightBg) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.78f),
                         offset = Offset(0f, 1.5f),
                         blurRadius = 8f
