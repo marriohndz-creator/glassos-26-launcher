@@ -77,6 +77,19 @@ class LayoutStore(private val context: Context) {
 
     suspend fun loadBackup(): PersistedLayout? = read(backupKey)
 
+    private val scenesKey = stringPreferencesKey("home_scenes_json")
+
+    suspend fun loadScenes(): List<HomeScene> = runCatching {
+        context.layoutDataStore.data.first()[scenesKey]?.let { json.decodeFromString<List<HomeScene>>(it) }
+    }.getOrNull().orEmpty()
+
+    suspend fun saveScenes(scenes: List<HomeScene>) {
+        runCatching {
+            val encoded = json.encodeToString(scenes)
+            context.layoutDataStore.edit { prefs -> prefs[scenesKey] = encoded }
+        }
+    }
+
     fun missingPackages(layout: PersistedLayout, installedApps: List<AppInfo>): Set<String> {
         val valid = installedApps.mapTo(HashSet()) { it.key }
         return (placedKeys(layout) + layout.library.hidden + layout.library.placed.keys).filter { it !in valid }.mapTo(HashSet()) { it.substringBefore('/') }
@@ -116,9 +129,11 @@ class LayoutStore(private val context: Context) {
         }
         val available = screenDp - barDp("status_bar_height", 24f) - barDp("navigation_bar_height", 48f) - DOCK_AREA_DP
         val labelDp = if (settings.showLabels && !settings.largeIcons) {
-            19f * context.resources.configuration.fontScale.coerceIn(0.85f, 1.6f)
+            19f * context.resources.configuration.fontScale.coerceIn(0.85f, 1.6f) * settings.labelScale
         } else 6f
-        return HomeGrid(settings.columns.coerceIn(4, 5), (available / (60f + labelDp + 9f)).toInt().coerceIn(3, 8))
+        val iconDp = (if (settings.columns >= 6) 52f else 60f) * settings.iconScale
+        val fit = (available / (iconDp + labelDp + 9f)).toInt().coerceIn(3, 9)
+        return HomeGrid(settings.columns.coerceIn(3, 6), settings.rows?.coerceIn(3, fit) ?: fit)
     }
 
     /** Every piece in a cell of its own, and no empty pages unless [keepEmpty] (while Home is being edited). */
@@ -301,7 +316,7 @@ class LayoutStore(private val context: Context) {
         val slots: List<HomeItem> = homeApps.map {
             HomeItem.AppSlot(id = UUID.randomUUID().toString(), appKey = it)
         }
-        val firstRow = current.settings.columns.coerceIn(4, 5)
+        val firstRow = current.settings.columns.coerceIn(3, 6)
         val home = slots.take(firstRow) + folders + slots.drop(firstRow)
 
         // The stock single weather card becomes weather + calendar; anything the user added stays

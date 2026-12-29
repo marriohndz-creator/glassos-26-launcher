@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.FolderDelete
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -99,6 +100,7 @@ fun HapticTouchMenuOverlay(
     onAddToHome: (() -> Unit)?,
     onMoveToCategory: () -> Unit,
     onSetHidden: (Boolean) -> Unit,
+    onChangeLook: () -> Unit,
     isHidden: Boolean,
     onOpenLauncherSettings: () -> Unit,
     onAppInfo: () -> Unit,
@@ -204,6 +206,7 @@ fun HapticTouchMenuOverlay(
                     if (onMoveToNextPage != null) {
                         MenuActionRow("Pasar a otra página", Icons.AutoMirrored.Rounded.ArrowForward, onClick = onMoveToNextPage)
                     }
+                    MenuActionRow("Ícono y nombre", Icons.Rounded.Brush, onClick = onChangeLook)
                     MenuActionRow("Ocultar app", Icons.Rounded.VisibilityOff, onClick = { onSetHidden(true) })
                     if (!away) MenuActionRow("Información de la app", Icons.Rounded.Info, onClick = onAppInfo)
                     MenuActionRow("Ajustes Cristal 26", Icons.Rounded.Palette, onClick = onOpenLauncherSettings)

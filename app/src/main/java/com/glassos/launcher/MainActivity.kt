@@ -67,6 +67,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var iconPhotoFor: String? = null
+    private val pickIconLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val app = iconPhotoFor
+        iconPhotoFor = null
+        if (uri != null && app != null) viewModel.setAppPhoto(app, uri) { ok ->
+            if (!ok) Toast.makeText(this, "No se pudo abrir esa foto", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // Native Android AppWidget configuration callback
     private val configureWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -144,6 +153,10 @@ class MainActivity : ComponentActivity() {
                         homeReturnTargets = homeReturnTargets,
                         onRequestDefaultLauncher = ::requestDefaultHomeRole,
                         onPickCustomWallpaper = ::launchCustomWallpaperPicker,
+                        onPickIconPhoto = {
+                            iconPhotoFor = viewModel.uiState.value.lookAppKey
+                            runCatching { pickIconLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        },
                         onToggleSearchSource = ::toggleSearchSource,
                         onRequestAddAndroidWidget = ::addAndroidWidget,
                         hasPhoneLock = { ownerCheck.hasLock },

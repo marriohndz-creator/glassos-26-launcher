@@ -73,6 +73,9 @@ import com.glassos.launcher.system.LiveMediaState
 import com.glassos.launcher.system.LiveWeatherState
 import com.glassos.launcher.system.LocalAppWidgetHostManager
 import com.glassos.launcher.system.SystemSnapshot
+import com.glassos.launcher.system.LocalWallpaperEnv
+import com.glassos.launcher.system.WallpaperEnvironment
+import com.glassos.launcher.system.accent
 import com.glassos.launcher.ui.theme.GlassPalette
 import com.glassos.launcher.ui.theme.LiquidGlassSurface
 import com.glassos.launcher.ui.theme.liquidPress
@@ -100,7 +103,8 @@ fun IosWidgetCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val form = remember(widget) { WidgetForm(widget) }
+    val env = LocalWallpaperEnv.current
+    val form = remember(widget, env.primary, env.secondary) { WidgetForm(widget, env) }
     val shape = RoundedCornerShape(26.dp)
 
     Box(modifier = modifier) {
@@ -1068,16 +1072,19 @@ private fun NoteWidgetContent(noteText: String, form: WidgetForm) {
 }
 
 /** How a widget looks at the size it has. */
-private class WidgetForm(widget: HomeWidgetItem) {
+private class WidgetForm(widget: HomeWidgetItem, env: WallpaperEnvironment) {
     private val cols = widget.cols ?: if (widget.size == WidgetSize.SMALL_2X2) 2 else 4
     private val rows = widget.rows ?: 2
     val wide = cols >= 3
     val slim = rows == 1
     val tall = rows >= 3 && cols >= 3
-    val tint = widget.tint?.let { Color(it) }
+    val tint = widget.tint?.let { if (it == WALLPAPER_TINT) env.accent(bright = false) else Color(it) }
     /** Opacity of the colour over the glass. */
     val solid = 1f - (widget.clear ?: ownClear(widget.type, widget.tint != null))
 }
+
+/** Stands for whatever colour the wallpaper has. */
+internal const val WALLPAPER_TINT = 0L
 
 internal fun ownClear(type: BuiltInWidgetType, tinted: Boolean): Float = when {
     type == BuiltInWidgetType.SMART_STACK -> 0.45f

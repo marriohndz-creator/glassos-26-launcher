@@ -50,6 +50,8 @@ import com.glassos.launcher.system.LiveMediaControllerHolder
 import com.glassos.launcher.system.LiveMediaState
 import com.glassos.launcher.system.LiveWeatherState
 import com.glassos.launcher.system.SystemSnapshot
+import androidx.compose.runtime.CompositionLocalProvider
+import com.glassos.launcher.ui.components.LocalLabelScale
 import com.glassos.launcher.ui.components.IosAppIcon
 import com.glassos.launcher.ui.components.IosFolderTile
 import com.glassos.launcher.ui.theme.IosMotion
@@ -79,6 +81,8 @@ fun HomePageGrid(
     onLongPressFolder: (HomeItem.FolderSlot, Rect?) -> Unit,
     onLongPressEmpty: () -> Unit,
     onTapEmptyInJiggle: () -> Unit,
+    onDoubleTapEmpty: () -> Unit,
+    tintColor: Color,
     onRemoveAppInJiggle: (AppInfo, Rect?) -> Unit,
     onRemoveWidget: (String) -> Unit,
     onWidgetClick: (HomeWidgetItem) -> Unit,
@@ -87,12 +91,12 @@ fun HomePageGrid(
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
-    val tintColor = remember(settings.tintColorArgb) { Color(settings.tintColorArgb) }
     val iconSize = homeIconSize(settings)
     val showLabels = settings.showLabels && !settings.largeIcons
 
     DisposableEffect(pageIndex) { onDispose { drag.grids.remove(pageIndex) } }
 
+    CompositionLocalProvider(LocalLabelScale provides settings.labelScale) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -102,6 +106,7 @@ fun HomePageGrid(
                 onClick = {
                     if (isJiggleMode) onTapEmptyInJiggle()
                 },
+                onDoubleClick = if (isJiggleMode) null else onDoubleTapEmpty,
                 onLongClick = {
                     if (settings.enableHaptics) {
                         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -217,6 +222,7 @@ fun HomePageGrid(
             }
         }
     }
+    }
 }
 
 /** A piece in its cell. Only the layout phase follows the movement. */
@@ -292,6 +298,8 @@ private fun BoxScope.ResizeHandle(
 
 internal fun homeIconSize(settings: LauncherSettings): Dp = when {
     settings.largeIcons -> 64.dp
-    settings.columns >= 5 -> 52.dp
+    settings.columns >= 6 -> 44.dp
+    settings.columns == 5 -> 52.dp
+    settings.columns == 3 -> 64.dp
     else -> 60.dp
-}
+} * settings.iconScale

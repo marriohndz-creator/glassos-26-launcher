@@ -40,6 +40,11 @@ import com.glassos.launcher.data.PersistedLayout
 import com.glassos.launcher.data.SpotlightMathEvaluator
 import com.glassos.launcher.data.WidgetSize
 import com.glassos.launcher.data.at
+import com.glassos.launcher.data.AppLook
+import com.glassos.launcher.data.HomeScene
+import com.glassos.launcher.data.IconSpec
+import com.glassos.launcher.data.withLookOf
+import com.glassos.launcher.system.CustomWallpaperStorage
 import com.glassos.launcher.data.inPlaceOf
 import com.glassos.launcher.data.withoutMember
 import com.glassos.launcher.system.NotificationBadgeStore
@@ -116,6 +121,9 @@ data class LauncherUiState(
     val categoryEdit: CategoryEdit? = null,
     val libraryPanel: LibraryPanel? = null,
     val hasLayoutBackup: Boolean = false,
+    val lookAppKey: String? = null,
+    val scenes: List<HomeScene> = emptyList(),
+    val settingsOnScenes: Boolean = false,
     /** There is something to undo since Home editing started. */
     val canUndo: Boolean = false
 ) {
@@ -194,7 +202,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val packs = iconCache.iconPackManager.queryInstalledIconPacks()
             val layout = layoutStore.loadOrCreateDefault(apps, dockPackages, repository::stillLaunchable)
             updateAppState(apps, layout, packs)
-            _uiState.update { it.copy(hasLayoutBackup = layoutStore.loadBackup() != null) }
+            val scenes = layoutStore.loadScenes()
+            val backup = layoutStore.loadBackup() != null
+            _uiState.update { it.copy(hasLayoutBackup = backup, scenes = scenes) }
             if (refreshPending) {
                 refreshPending = false
                 refreshInstalledApps()
@@ -251,9 +261,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         layout: PersistedLayout,
         packs: List<com.glassos.launcher.data.InstalledIconPack> = _uiState.value.installedIconPacks
     ) {
-        val byKey = apps.associateBy { it.key }
+        val dressed = apps.map { app ->
+            val look = layout.looks[app.key]
+            app.copy(label = look?.name ?: app.originalLabel, icon = look?.icon)
+        }
+        val byKey = dressed.associateBy { it.key }
         val hidden = layout.library.hidden.toSet()
-        val shown = if (hidden.isEmpty()) apps else apps.filter { it.key !in hidden }
+        val shown = dressed.filter { it.key !in hidden }.sortedBy { it.label.lowercase() }
         search.hiddenPackages = apps.filter { it.key in hidden }.mapTo(HashSet()) { it.packageName }
             .apply { removeAll(shown.mapTo(HashSet()) { it.packageName }) }
 
@@ -397,7 +411,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val gone = undoSteps.flatMap { step -> step.widgetIds() }.toSet() + undoneWidgets -
             done.widgetIds().toSet()
         undoneWidgets.clear()
-        if (gone.isNotEmpty()) onForgetWidgets?.invoke(gone)
+        forget(gone)
     }
 
     fun undoEdit() {
@@ -617,8 +631,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(isWidgetGalleryOpen = open) }
     }
 
-    fun setSettingsOpen(open: Boolean) {
-        _uiState.update { it.copy(isSettingsOpen = open, contextMenuTarget = null, folderMenuTarget = null) }
+    /** Home when the settings were opened: grids and sizes are tried from there. */
+    private var settingsFrom: PersistedLayout? = null
+
+    fun setSettingsOpen(open: Boolean, onScenes: Boolean = false) {
+        settingsFrom = _uiState.value.layout.takeIf { open }
+        _uiState.update { it.copy(isSettingsOpen = open, settingsOnScenes = onScenes, contextMenuTarget = null, folderMenuTarget = null) }
     }
 
     fun setEditingNoteWidget(widgetId: String?) {
@@ -632,6 +650,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun handleBackPress(): Boolean {
         val s = _uiState.value
         return when {
+            s.lookAppKey != null -> { openAppLook(null); true }
             s.widgetOptionsId != null -> { openWidgetOptions(null); true }
             s.editingNoteWidgetId != null -> { setEditingNoteWidget(null); true }
             s.folderPickerAppKey != null -> { openFolderPickerForApp(null); true }
@@ -1033,15 +1052,132 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
-        updateLayout { current ->
-            val updated = current.copy(settings = transform(current.settings))
-            val grid = layoutStore.grid(updated.settings)
-            when {
-                updated.settings.columns != current.settings.columns -> reflow(grid.repour(updated))
-                grid.rows != layoutStore.grid(current.settings).rows -> reflow(updated)
-                else -> updated
+        updateLayout("settings") { current ->
+            val settings = transform(current.settings)
+            val from = settingsFrom ?: current
+            val grid = layoutStore.grid(settings)
+            val before = layoutStore.grid(from.settings)
+            val home = from.copy(settings = settings)
+            val fitted = when {
+                grid.cols != before.cols -> reflow(grid.repour(home))
+                grid.rows != before.rows -> reflow(home)
+                else -> home
             }
+            current.copy(settings = settings, pages = fitted.pages, widgets = fitted.widgets)
         }
+    }
+
+    // --- One app's icon and name ---
+
+    fun openAppLook(appKey: String?) = _uiState.update { it.copy(lookAppKey = appKey, contextMenuTarget = null) }
+
+    private fun changeLook(appKey: String, change: (AppLook) -> AppLook) {
+        val current = _uiState.value.layout
+        val before = current.looks[appKey] ?: AppLook()
+        val look = change(before)
+        val looks = if (look == AppLook()) current.looks - appKey else current.looks + (appKey to look)
+        if (before.icon != look.icon) IconSpec.photoFile(before.icon)?.let { iconCache.iconFile(it).delete() }
+        updateAppState(_uiState.value.appsByKey.values.toList(), current.copy(looks = looks))
+        schedulePersist()
+    }
+
+    fun renameApp(appKey: String, name: String) = changeLook(appKey) { look ->
+        val own = _uiState.value.appsByKey[appKey]?.originalLabel
+        look.copy(name = name.trim().takeIf { it.isNotEmpty() && it != own })
+    }
+
+    fun setAppIcon(appKey: String, spec: String?) = changeLook(appKey) { it.copy(icon = spec) }
+
+    fun setAppPhoto(appKey: String, uri: android.net.Uri, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val file = iconCache.savePhoto(uri)
+            if (file != null) setAppIcon(appKey, IconSpec.photo(file))
+            onDone(file != null)
+        }
+    }
+
+    // --- Saved screens ---
+
+    private fun PersistedLayout.asScene(id: String, name: String) = HomeScene(id, name, pages, dockAppKeys, widgets, settings)
+
+    private suspend fun keepPhoto(scene: HomeScene) = withContext(Dispatchers.IO) {
+        val photo = CustomWallpaperStorage.file(getApplication())
+        val copy = CustomWallpaperStorage.sceneFile(getApplication(), scene.id)
+        runCatching { if (scene.settings.useCustomWallpaper && photo.exists()) photo.copyTo(copy, overwrite = true) else copy.delete() }
+    }
+
+    private suspend fun storeScenes(scenes: List<HomeScene>) {
+        _uiState.update { it.copy(scenes = scenes) }
+        layoutStore.saveScenes(scenes)
+    }
+
+    /** Keeps Home as it is now under [name] and goes on using it. */
+    fun saveScene(name: String) {
+        val clean = name.trim().take(24).ifEmpty { return }
+        setJiggleMode(false)
+        viewModelScope.launch {
+            val now = _uiState.value.layout
+            // The one in use keeps what was changed in it so far
+            val kept = _uiState.value.scenes.map { if (it.id == now.sceneId) now.asScene(it.id, it.name).also { s -> keepPhoto(s) } else it }
+            val scene = now.asScene(UUID.randomUUID().toString(), clean)
+            keepPhoto(scene)
+            storeScenes(kept + scene)
+            updateLayout { it.copy(sceneId = scene.id) }
+        }
+    }
+
+    fun useScene(id: String) {
+        if (id == _uiState.value.layout.sceneId) return setSettingsOpen(false)
+        setJiggleMode(false)
+        viewModelScope.launch {
+            val now = _uiState.value.layout
+            val scenes = _uiState.value.scenes
+            val scene = scenes.firstOrNull { it.id == id } ?: return@launch
+            val using = scenes.firstOrNull { it.id == now.sceneId }
+            // A Home that was never saved is kept too: nothing is lost by trying another one
+            val fresh = now.asScene(using?.id ?: UUID.randomUUID().toString(), using?.name ?: "Sin guardar")
+            keepPhoto(fresh)
+            storeScenes(if (using == null) scenes + fresh else scenes.map { if (it.id == using.id) fresh else it })
+            val hasPhoto = scene.settings.useCustomWallpaper && withContext(Dispatchers.IO) {
+                runCatching {
+                    CustomWallpaperStorage.sceneFile(getApplication(), id).copyTo(CustomWallpaperStorage.file(getApplication()), overwrite = true)
+                }.isSuccess
+            }
+            val settings = now.settings.withLookOf(scene.settings).copy(
+                customWallpaperVersion = now.settings.customWallpaperVersion + if (hasPhoto) 1 else 0
+            )
+            val next = layoutStore.reconcileWithInstalledApps(
+                now.copy(
+                    pages = scene.pages, dockAppKeys = scene.dockAppKeys, widgets = scene.widgets, settings = settings,
+                    sceneId = id, hiddenFromHomeKeys = emptyList()
+                ),
+                _uiState.value.appsByKey.values.toList(), dockPackages,
+                keepPackages = repository.stillLaunchable(
+                    layoutStore.missingPackages(now.copy(pages = scene.pages, dockAppKeys = scene.dockAppKeys), _uiState.value.appsByKey.values.toList())
+                )
+            )
+            onShowPage?.invoke(0)
+            applyWholeLayout(next)
+        }
+    }
+
+    fun deleteScene(id: String) {
+        viewModelScope.launch {
+            val gone = _uiState.value.scenes.firstOrNull { it.id == id } ?: return@launch
+            storeScenes(_uiState.value.scenes.filter { it.id != id })
+            withContext(Dispatchers.IO) { CustomWallpaperStorage.sceneFile(getApplication(), id).delete() }
+            val now = _uiState.value.layout
+            if (now.sceneId == id) updateLayout { it.copy(sceneId = null) }
+            forget(gone.widgets.flatMap { it.members() }.mapNotNull { it.appWidgetId }.toSet() - now.widgetIds().toSet())
+        }
+    }
+
+    /** Lets Android widgets go, except those another saved screen still shows. */
+    private fun forget(ids: Set<Int>) {
+        val state = _uiState.value
+        val kept = state.scenes.filter { it.id != state.layout.sceneId }
+            .flatMap { scene -> scene.widgets.flatMap { it.members() } }.mapNotNull { it.appWidgetId }
+        (ids - kept.toSet()).takeIf { it.isNotEmpty() }?.let { onForgetWidgets?.invoke(it) }
     }
 
     fun setIconStyle(style: IconStyle) = updateSettings { it.copy(iconStyle = style) }
@@ -1074,7 +1210,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 layoutStore.reconcileWithInstalledApps(
                     // The App Library is not part of the screen being restored
                     saved.copy(
-                        settings = settings, library = before.library, layoutVersion = LayoutStore.LAYOUT_VERSION
+                        settings = settings, library = before.library, looks = before.looks, sceneId = before.sceneId, layoutVersion = LayoutStore.LAYOUT_VERSION
                     ),
                     apps,
                     dockPackages
@@ -1084,6 +1220,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun applyWholeLayout(layout: PersistedLayout) {
+        settingsFrom = null
         setJiggleMode(false)
         _uiState.update {
             it.copy(
